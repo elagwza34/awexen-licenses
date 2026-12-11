@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Param,
   ParseIntPipe,
+  ParseUUIDPipe,
   Post,
   Query,
   Req,
@@ -108,6 +109,25 @@ export class CustomerPortalController {
   @ApiOperation({ summary: 'The signed-in customer' })
   me(@CurrentCustomer() customer: { id: number }) {
     return this.portal.me(customer.id);
+  }
+
+  @Get('backup-companies')
+  @Public()
+  @UseGuards(CustomerJwtGuard)
+  @ApiOperation({ summary: 'List backup companies owned by the signed-in customer' })
+  backupCompanies(@CurrentCustomer() customer: { id: number }) {
+    return this.portal.listBackupCompanies(customer.id);
+  }
+
+  @Get('backup-companies/:companyId/backups')
+  @Public()
+  @UseGuards(CustomerJwtGuard)
+  @ApiOperation({ summary: 'List recent verified backup metadata for an owned company' })
+  listBackups(
+    @CurrentCustomer() customer: { id: number },
+    @Param('companyId', new ParseUUIDPipe({ version: '4' })) companyId: string,
+  ) {
+    return this.portal.listCloudBackups(customer.id, companyId);
   }
 
   @Get('overview')

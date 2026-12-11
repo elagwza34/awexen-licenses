@@ -54,6 +54,30 @@ const DUMMY_HASH =
 export class CustomerPortalService {
   private readonly logger = new Logger(CustomerPortalService.name);
 
+  listBackupCompanies(customerId: number) {
+    return this.prisma.pmsBackupCompany.findMany({
+      where: { customerId },
+      select: { id: true, name: true },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  async listCloudBackups(customerId: number, companyId: string) {
+    const company = await this.prisma.pmsBackupCompany.findFirst({
+      where: { id: companyId, customerId },
+      select: {
+        backups: {
+          where: { verifiedAt: { not: null }, deletedAt: null, expiresAt: { gt: new Date() } },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: 100,
+          select: { id: true, sizeBytes: true, applicationVersion: true, createdAt: true, verifiedAt: true, expiresAt: true },
+        },
+      },
+    });
+    if (!company) throw new NotFoundException('Backup company not found.');
+    return company.backups.map(({ sizeBytes, ...backup }) => ({ ...backup, sizeBytes: sizeBytes.toString() }));
+  }
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly security: SecurityService,
