@@ -1,0 +1,119 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { getPortalSessionRevision, portalApi, type PortalBackup } from '@/lib/portal-api';
+import { usePortalSession } from '@/hooks/use-portal';
+import { date } from '@/lib/portal-format';
+
+export function PortalBackupsPage() {
+  usePortalSession();
+  return <BackupSession key={getPortalSessionRevision()} />;
+}
+
+function BackupSession() {
+  const revision = getPortalSessionRevision();
+  const [selected, setSelected] = useState('');
+  const [page, setPage] = useState(0);
+  const [downloading, setDownloading] = useState('');
+  const [message, setMessage] = useState('');
+  const [deleting, setDeleting] = useState('');
+  const companies = useQuery({ queryKey: ['portal', 'backup-companies', revision], queryFn: portalApi.backupCompanies });
+  const company = companies.data?.find((row) => row.id === selected) ?? companies.data?.[0];
+  const records = useQuery({
+    queryKey: ['portal', 'backups', revision, company?.id, page],
+    queryFn: () => portalApi.backups(company!.id, page),
+    enabled: Boolean(company),
+  });
+
+  const usage = useQuery({
+    queryKey: ['portal', 'backup-storage', revision, company?.id],
+    queryFn: () => portalApi.backupStorage(company!.id),
+    enabled: Boolean(company),
+  });
+
+  async function remove(backup: PortalBackup) {
+    if (!company || !window.confirm('حذف النسخة السحابية بتاريخ ' + date(backup.createdAt) +
+      ' وحجم ' + BigInt(backup.sizeBytes).toLocaleString('ar') + ' بايت؟')) return;
+    setDeleting(backup.id);
+    setMessage('');
+    try {
+      await portalApi.deleteBackup(company.id, backup.id);
+      await Promise.all([records.refetch(), usage.refetch()]);
+      setMessage('تمت إزالة النسخة من القائمة. سيُحذف الملف في الخلفية.');
+    } catch {
+      setMessage('تعذّر حذف النسخة. قد تكون أحدث نسخة محمية.');
+    } finally {
+      setDeleting('');
+    }
+  }
+
+  async function download(backupId: string) {
+    if (!company) return;
+    setDownloading(backupId);
+    setMessage('');
+    try {
+      const archive = await portalApi.downloadBackup(company.id, backupId);
+      const url = URL.createObjectURL(archive);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'pms-' + backupId + '.pmscloud';
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setMessage('تم تنزيل النسخة المشفّرة.');
+    } catch {
+      setMessage('تعذّر تنزيل النسخة. تحقّق من الجلسة وحاول مرة أخرى.');
+    } finally {
+      setDownloading('');
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader><CardTitle>النسخ الاحتياطية</CardTitle></CardHeader>
+      <CardContent className="space-y-4">
+        {companies.isPending && <p role="status">جارٍ تحميل الشركات…</p>}
+        {companies.isError && <p role="alert">تعذّر تحميل الشركات.</p>}
+        {companies.isSuccess && !company && <p>لا توجد شركات مرتبطة بالنسخ الاحتياطي.</p>}
+        {company && <>
+          <label className="flex flex-wrap items-center gap-3">
+            الشركة
+            <select className="rounded-md border bg-background p-2" value={company.id}
+              onChange={(event) => { setSelected(event.target.value); setPage(0); setMessage(''); }}>
+              {companies.data?.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
+            </select>
+          </label>
+          {usage.data && <p className="text-sm text-muted-foreground">
+            المساحة المحجوزة: {BigInt(usage.data.reservedBytes).toLocaleString('ar')} من {BigInt(usage.data.quotaBytes).toLocaleString('ar')} بايت
+          </p>}
+          {records.isPending && <p role="status">جارٍ تحميل النسخ…</p>}
+          {records.isError && <p role="alert">تعذّر تحميل النسخ الاحتياطية.</p>}
+          {records.isSuccess && records.data.length === 0 && <p>لا توجد نسخ احتياطية في هذه الصفحة.</p>}
+          <ul className="divide-y">
+            {records.data?.map((backup) => (
+              <li className="flex flex-wrap items-center justify-between gap-3 py-3" key={backup.id}>
+                <div>
+                  <p>{date(backup.createdAt)} · {BigInt(backup.sizeBytes).toLocaleString('ar')} بايت</p>
+                  <p className="text-sm text-muted-foreground">الإصدار {backup.applicationVersion} · تنتهي {date(backup.expiresAt)}</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                <Button disabled={Boolean(downloading || deleting)} variant="outline" onClick={() => void download(backup.id)}>
+                  {downloading === backup.id ? 'جارٍ التنزيل…' : 'تنزيل النسخة المشفّرة'}
+                </Button>
+                <Button disabled={Boolean(downloading || deleting)} variant="outline" onClick={() => void remove(backup)}>
+                  {deleting === backup.id ? 'جارٍ الحذف…' : 'حذف النسخة السحابية'}
+                </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="flex gap-2">
+            <Button variant="outline" disabled={page === 0 || records.isFetching} onClick={() => setPage(page - 1)}>السابق</Button>
+            <Button variant="outline" disabled={records.data?.length !== 25 || records.isFetching} onClick={() => setPage(page + 1)}>التالي</Button>
+          </div>
+        </>}
+        {message && <p role="status">{message}</p>}
+      </CardContent>
+    </Card>
+  );
+}

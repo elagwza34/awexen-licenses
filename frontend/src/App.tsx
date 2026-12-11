@@ -1,3 +1,5 @@
+import { AdminBackupsPage } from '@/pages/admin-backups';
+import { PortalBackupsPage } from '@/pages/portal-backups';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AdminLayout } from '@/layouts/admin-layout';
@@ -79,6 +81,7 @@ export default function App() {
                 <Route element={<PortalLayout />}>
                   <Route path="/portal" element={<PortalOverviewPage />} />
                   <Route path="/portal/licenses" element={<PortalLicensesPage />} />
+                  <Route path="/portal/backups" element={<PortalBackupsPage />} />
                   <Route path="/portal/subscription" element={<PortalSystemsPage />} />
                   <Route path="/portal/subscription/:systemKey" element={<PortalSubscriptionPage />} />
                   <Route path="/portal/my-subscriptions" element={<PortalMySubscriptionsPage />} />
@@ -97,6 +100,7 @@ export default function App() {
                   <Route path="customers/:id" element={<CustomerDetailPage />} />
                   <Route path="plans" element={<PlansPage />} />
                   <Route path="systems" element={<SystemsPage />} />
+                  <Route path="backups" element={<AdminBackupsPage />} />
                   <Route path="licenses" element={<LicensesPage />} />
                   <Route path="licenses/:id" element={<LicenseDetailPage />} />
                   <Route path="subscriptions" element={<SubscriptionsPage />} />

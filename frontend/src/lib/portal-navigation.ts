@@ -1,4 +1,5 @@
 import {
+  Archive,
   CreditCard,
   Gauge,
   KeyRound,
@@ -23,6 +24,13 @@ export interface PortalNavItem {
  * refuse.
  */
 export const PORTAL_NAV: PortalNavItem[] = [
+  {
+    label: 'النسخ الاحتياطية',
+    labelEn: 'Backups',
+    path: '/portal/backups',
+    icon: Archive,
+    description: 'عرض وتنزيل النسخ الاحتياطية المشفّرة',
+  },
   {
     label: 'الرئيسية',
     labelEn: 'Overview',

@@ -1,5 +1,6 @@
 import {
   Activity,
+  Archive,
   BarChart3,
   CalendarClock,
   CreditCard,
@@ -37,6 +38,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { label: 'العملاء', labelEn: 'Customers', path: '/customers', icon: Users, permission: 'customers.view' },
       { label: 'الاشتراكات', labelEn: 'Subscriptions', path: '/subscriptions', icon: CreditCard, permission: 'subscriptions.view' },
       { label: 'التراخيص', labelEn: 'Licenses', path: '/licenses', icon: KeyRound, permission: 'licenses.view' },
+      { label: 'إدارة النسخ الاحتياطية', labelEn: 'Backup management', path: '/backups', icon: Archive, permission: 'backups.view' },
     ],
   },
   {

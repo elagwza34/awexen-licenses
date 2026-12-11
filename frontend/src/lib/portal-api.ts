@@ -9,15 +9,20 @@
 import { api, ApiError } from '@/lib/api';
 
 const portalToken: { value: string | null } = { value: null };
+let sessionRevision = 0;
 const listeners = new Set<(token: string | null) => void>();
 
 export function setPortalToken(token: string | null): void {
+  if (portalToken.value === token) return;
+  sessionRevision++;
   portalToken.value = token;
   // Subscribers re-render the moment the session appears or disappears, which
   // is what lets the layout swap between the sign-in gate and the dashboard
   // without any component having to poll.
   for (const listener of listeners) listener(token);
 }
+
+export function getPortalSessionRevision() { return sessionRevision; }
 
 export function getPortalToken(): string | null {
   return portalToken.value;
@@ -173,7 +178,41 @@ async function portalRequest<T>(
   }
 }
 
+export interface PortalBackup {
+  id: string;
+  sizeBytes: string;
+  applicationVersion: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+function backupPath(companyId: string) {
+  return '/portal/backup-companies/' + encodeURIComponent(companyId) + '/backups';
+}
+
 export const portalApi = {
+  backupCompanies: () => portalRequest<{ id: string; name: string }[]>('/portal/backup-companies'),
+  backups: (companyId: string, page: number) =>
+    portalRequest<PortalBackup[]>(backupPath(companyId) + '?page=' + page),
+  backupStorage: (companyId: string) => portalRequest<{ reservedBytes: string; quotaBytes: string }>(
+    '/portal/backup-companies/' + encodeURIComponent(companyId) + '/storage',
+  ),
+  deleteBackup: (companyId: string, backupId: string) =>
+    portalRequest<void>(backupPath(companyId) + '/' + encodeURIComponent(backupId), { method: 'DELETE', body: { confirm: true } }),
+  async downloadBackup(companyId: string, backupId: string) {
+    const token = portalToken.value;
+    if (!token) throw new PortalError(401, 'سجّل الدخول للمتابعة.');
+    try {
+      return await api.getBlob(backupPath(companyId) + '/' + encodeURIComponent(backupId) + '/download', {
+        Authorization: 'Bearer ' + token,
+      });
+    } catch (error) {
+      const portalError = toPortalError(error);
+      if (portalError.status === 401 && portalToken.value === token) setPortalToken(null);
+      throw portalError;
+    }
+  },
+
   systems:()=>portalRequest<{data:SoftwareSystem[]}>('/portal/systems'),
   installer: (planKey?:string) => portalRequest<{ release: NonNullable<PortalOverview['latestRelease']> & {downloadUrl:string;checksum:string|null} }>('/portal/download'+(planKey?'?planKey='+encodeURIComponent(planKey):'')),
   register: (body: {
