@@ -2,7 +2,7 @@ require("ts-node/register/transpile-only");
 require("reflect-metadata");
 const assert = require("node:assert/strict");
 const { createHash, randomUUID, randomBytes } = require("node:crypto");
-const { mkdtemp, readFile, rm } = require("node:fs/promises");
+const { mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
@@ -109,7 +109,17 @@ test("licensed installation resumes binary transfer and only its customer can do
   const downloadStarted = performance.now();
   const authorized = await fetch(download, { headers: { authorization: bearer(first.id) } });
   assert.equal(authorized.status, 200);
-  assert.deepEqual(Buffer.from(await authorized.arrayBuffer()), archive);
+  const received = Buffer.from(await authorized.arrayBuffer());
+  assert.deepEqual(received, archive);
+  const captureDirectory = process.env.PMS_BACKUP_TEST_DOWNLOAD_DIR;
+  if (captureDirectory) {
+    const metadata = await fetch(download.replace(/\/download$/, ""), { headers: { authorization: bearer(first.id) } });
+    assert.equal(metadata.status, 200);
+    const recoveredMetadata = await metadata.json();
+    assert.equal(recoveredMetadata.sha256, createHash("sha256").update(received).digest("hex"));
+    await writeFile(join(captureDirectory, "portal-download.pmscloud"), received, { flag: "wx" });
+    await writeFile(join(captureDirectory, "portal-download.json"), JSON.stringify({ companyId: company.id, ...recoveredMetadata }), { flag: "wx" });
+  }
 
   t.diagnostic("Download ms: " + (performance.now() - downloadStarted).toFixed(1) + "; bytes: " + archive.length);
   const storage = base + "/portal/backup-companies/" + company.id + "/storage";
