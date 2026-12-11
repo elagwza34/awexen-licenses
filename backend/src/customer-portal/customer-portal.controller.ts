@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  DefaultValuePipe,
   Get,
   HttpCode,
   HttpStatus,
@@ -126,8 +127,9 @@ export class CustomerPortalController {
   listBackups(
     @CurrentCustomer() customer: { id: number },
     @Param('companyId', new ParseUUIDPipe({ version: '4' })) companyId: string,
+    @Query('page', new DefaultValuePipe(0), ParseIntPipe) page: number,
   ) {
-    return this.portal.listCloudBackups(customer.id, companyId);
+    return this.portal.listCloudBackups(customer.id, companyId, page);
   }
 
   @Get('overview')

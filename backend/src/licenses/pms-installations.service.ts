@@ -40,6 +40,20 @@ export class PmsInstallationsService {
       return { installationId:id, serverOnlyConsumesSeat:false, replacement:!!replacing };
     });
   }
+  async authorizeBackupInstallation(tx: Prisma.TransactionClient, key: string, fingerprint: string) {
+    const license = await this.license(tx, key);
+    const installation = await tx.pmsInstallation.findUnique({ where: { licenseId: license.id } });
+    if (!installation || installation.serverFingerprint !== this.security.hashFingerprint([fingerprint]))
+      throw new ForbiddenException('Server is not enrolled.');
+    const binding = await tx.pmsBackupCompanyInstallation.findUnique({
+      where: { installationId: installation.installationId },
+      include: { company: true },
+    });
+    if (!binding || binding.company.customerId !== license.customerId)
+      throw new ForbiddenException('Server is not bound to a backup company.');
+    return binding;
+  }
+
   async serverGrant(licenseKey: string, fingerprint: string) {
     return this.db.$transaction(async tx => {
       const row = await this.license(tx, licenseKey);

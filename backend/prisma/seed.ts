@@ -43,6 +43,8 @@ const PERMISSIONS: Array<{ key: string; resource: string; description: string }>
   { key: 'subscriptions.create', resource: 'subscriptions', description: 'Create subscriptions' },
   { key: 'subscriptions.update', resource: 'subscriptions', description: 'Update subscriptions' },
 
+  { key: 'backups.view', resource: 'backups', description: 'View operational backup metadata' },
+  { key: 'backups.manage', resource: 'backups', description: 'Provision backup companies and installation bindings' },
   { key: 'licenses.view', resource: 'licenses', description: 'View licenses' },
   { key: 'licenses.create', resource: 'licenses', description: 'Issue licenses' },
   { key: 'licenses.update', resource: 'licenses', description: 'Update and renew licenses' },

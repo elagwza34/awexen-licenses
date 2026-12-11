@@ -1,3 +1,4 @@
+import { BackupTransferModule } from './backups/backup-transfer.module';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
@@ -91,6 +92,7 @@ if (ENV_FILES.length === 0) {
     PlansModule,
     SubscriptionsModule,
     LicensesModule,
+    BackupTransferModule,
     AnalyticsModule,
     AuditLogsModule,
     SettingsModule,

@@ -341,7 +341,6 @@ model LoginAttempt {
 // ===========================================================================
 
 model PmsInstallation {
-  backupCompanyBinding PmsBackupCompanyInstallation?
   licenseId Int @id @map("license_id")
   license License @relation(fields: [licenseId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   installationId String @unique @map("installation_id") @db.Uuid
@@ -945,6 +944,7 @@ model PmsBackupCompany {
   name        String @db.VarChar(180)
   createdAt   DateTime @default(now()) @map("created_at")
   installations PmsBackupCompanyInstallation[]
+  keys PmsBackupCompanyKey[]
   backups PmsCloudBackup[]
 
   @@index([customerId])
@@ -954,7 +954,6 @@ model PmsBackupCompany {
 /// A binding must be provisioned after validating ownership of the installation.
 model PmsBackupCompanyInstallation {
   installationId String @id @map("installation_id") @db.Uuid
-  installation   PmsInstallation @relation(fields: [installationId], references: [installationId], onDelete: Restrict)
   companyId      String @map("company_id") @db.Uuid
   company        PmsBackupCompany @relation(fields: [companyId], references: [id], onDelete: Restrict)
   createdAt      DateTime @default(now()) @map("created_at")
@@ -976,12 +975,55 @@ model PmsCloudBackup {
   sha256                 String @db.Char(64)
   applicationVersion     String @map("application_version") @db.VarChar(40)
   schemaVersion          String @map("schema_version") @db.VarChar(128)
+  recoveryKeyId          String? @map("recovery_key_id") @db.Uuid
   createdAt              DateTime @default(now()) @map("created_at")
   verifiedAt             DateTime? @map("verified_at")
   expiresAt              DateTime @map("expires_at")
   deletedAt              DateTime? @map("deleted_at")
+  upload                 PmsBackupUpload?
+  restores               PmsBackupRestore[]
+  purgedAt               DateTime? @map("purged_at")
 
   @@index([companyId, createdAt, id])
   @@index([expiresAt])
   @@map("pms_cloud_backups")
+}
+
+model PmsBackupUpload {
+  id String @id @default(uuid()) @db.Uuid
+  backupId String @unique @map("backup_id") @db.Uuid
+  backup PmsCloudBackup @relation(fields: [backupId], references: [id], onDelete: Restrict)
+  expiresAt DateTime @map("expires_at")
+
+  partsPurgedAt DateTime? @map("parts_purged_at")
+
+  @@index([expiresAt])
+  @@map("pms_backup_uploads")
+}
+
+model PmsBackupCompanyKey {
+  id          String @id @db.Uuid
+  companyId   String @map("company_id") @db.Uuid
+  company     PmsBackupCompany @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  wrapVersion String @map("wrap_version") @db.VarChar(40)
+  wrappedKey  Bytes  @map("wrapped_key")
+  createdAt   DateTime @default(now()) @map("created_at")
+  retiredAt   DateTime? @map("retired_at")
+
+  @@index([companyId])
+  @@map("pms_backup_company_keys")
+}
+
+model PmsBackupRestore {
+  id String @id @default(uuid()) @db.Uuid
+  backupId String @map("backup_id") @db.Uuid
+  backup PmsCloudBackup @relation(fields: [backupId], references: [id], onDelete: Restrict)
+  installationId String @map("installation_id") @db.Uuid
+  startedAt DateTime @default(now()) @map("started_at")
+  expiresAt DateTime @map("expires_at")
+  finishedAt DateTime? @map("finished_at")
+  succeeded Boolean?
+
+  @@index([backupId, expiresAt])
+  @@map("pms_backup_restores")
 }

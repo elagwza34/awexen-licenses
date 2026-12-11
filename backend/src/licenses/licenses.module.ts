@@ -24,7 +24,7 @@ import { PmsInstallationsController } from './pms-installations.controller';
     LicenseScheduler,
     SchedulerLockService,
   ],
-  exports: [LicensesService, LicenseStatusService, LicenseValidationService, SchedulerLockService],
+  exports: [PmsInstallationsService, LicensesService, LicenseStatusService, LicenseValidationService, SchedulerLockService],
 })
 export class LicensesModule {}
 
