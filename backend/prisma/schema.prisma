@@ -938,6 +938,10 @@ model CheckoutQuote {
 
 /// Stable company scope for backups across license and device replacement.
 model PmsBackupCompany {
+  quotaBytesOverride      BigInt? @map("quota_bytes_override")
+  retentionDaysOverride   Int? @map("retention_days_override")
+  maxArchiveBytesOverride Int? @map("max_archive_bytes_override")
+  cloudUploadsEnabled     Boolean @default(true) @map("cloud_uploads_enabled")
   id          String @id @default(uuid()) @db.Uuid
   customerId  Int    @map("customer_id")
   customer    Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)

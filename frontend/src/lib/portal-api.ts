@@ -194,9 +194,13 @@ export const portalApi = {
   backupCompanies: () => portalRequest<{ id: string; name: string }[]>('/portal/backup-companies'),
   backups: (companyId: string, page: number) =>
     portalRequest<PortalBackup[]>(backupPath(companyId) + '?page=' + page),
-  backupStorage: (companyId: string) => portalRequest<{ reservedBytes: string; quotaBytes: string }>(
+  backupStorage: (companyId: string) => portalRequest<{ reservedBytes: string; quotaBytes: string; retentionDays: number; maxArchiveBytes: number; cloudUploadsEnabled: boolean }>(
     '/portal/backup-companies/' + encodeURIComponent(companyId) + '/storage',
   ),
+  backupRestoreHistory: (companyId: string) =>
+    portalRequest<{ id: string; backupId: string; startedAt: string; expiresAt: string; succeeded: boolean | null }[]>(
+      '/portal/backup-companies/' + encodeURIComponent(companyId) + '/restore-history',
+    ),
   deleteBackup: (companyId: string, backupId: string) =>
     portalRequest<void>(backupPath(companyId) + '/' + encodeURIComponent(backupId), { method: 'DELETE', body: { confirm: true } }),
   async downloadBackup(companyId: string, backupId: string) {

@@ -1,3 +1,4 @@
+import { companyBackupPolicy } from './company-backup-policy';
 import { ConfigService } from '@nestjs/config';
 import { BackupLifecycle } from './backup-lifecycle';
 import {
@@ -25,17 +26,33 @@ export class CustomerBackupDownload {
 
   async usage(customerId: number, companyId: string) {
     const company = await this.database.pmsBackupCompany.findFirst({
-      where: { id: companyId, customerId }, select: { id: true },
+      where: { id: companyId, customerId },
     });
     if (!company) throw new NotFoundException('Backup company not found.');
     const totals = await this.database.pmsCloudBackup.aggregate({
       where: { companyId, purgedAt: null },
       _sum: { sizeBytes: true },
     });
+    const policy = companyBackupPolicy(this.config, company);
     return {
       reservedBytes: (totals._sum.sizeBytes ?? 0n).toString(),
-      quotaBytes: String(this.config.get('BACKUP_COMPANY_QUOTA_BYTES', 5 * 1024 ** 3)),
+      quotaBytes: policy.quotaBytes.toString(),
+      retentionDays: policy.retentionDays,
+      maxArchiveBytes: policy.maxArchiveBytes,
+      cloudUploadsEnabled: policy.cloudUploadsEnabled,
     };
+  }
+
+  async restoreHistory(customerId: number, companyId: string) {
+    const company = await this.database.pmsBackupCompany.findFirst({
+      where: { id: companyId, customerId }, select: { id: true },
+    });
+    if (!company) throw new NotFoundException('Backup company not found.');
+    return this.database.pmsBackupRestore.findMany({
+      where: { backup: { companyId } },
+      orderBy: [{ startedAt: 'desc' }, { id: 'desc' }], take: 25,
+      select: { id: true, backupId: true, startedAt: true, finishedAt: true, expiresAt: true, succeeded: true },
+    });
   }
 
   async metadata(customerId: number, companyId: string, backupId: string) {
@@ -77,6 +94,14 @@ export class CustomerBackupDownload {
 @UseGuards(CustomerJwtGuard)
 export class CustomerBackupDownloadController {
   constructor(private readonly download: CustomerBackupDownload, private readonly lifecycle: BackupLifecycle) {}
+
+  @Get('restore-history')
+  restoreHistory(
+    @CurrentCustomer() customer: { id: number },
+    @Param('companyId', new ParseUUIDPipe({ version: '4' })) companyId: string,
+  ) {
+    return this.download.restoreHistory(customer.id, companyId);
+  }
 
   @Get('storage')
   usage(

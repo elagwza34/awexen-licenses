@@ -1,5 +1,6 @@
+import { companyBackupPolicy, maximumBackupBytes, type CompanyBackupOverrides } from './company-backup-policy';
 import {
-  BadRequestException, ConflictException, GoneException, Inject, Injectable,
+  BadRequestException, ConflictException, ForbiddenException, GoneException, Inject, Injectable,
   NotFoundException, PayloadTooLargeException, ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -11,7 +12,6 @@ import { BackupStorageIntegrityError, type BackupStorage } from './private-backu
 
 export const BACKUP_STORAGE = Symbol('BACKUP_STORAGE');
 const partBytes = 8 * 1024 * 1024;
-const maximumBackupBytes = 512 * 1024 * 1024;
 const day = 24 * 60 * 60 * 1000;
 const sessionLifetime = 2 * day;
 
@@ -43,7 +43,7 @@ export class BackupTransferService {
     this.requireStorage();
     if (input.sizeBytes < 92) throw new BadRequestException('Cloud backup archive is truncated.');
     if (input.sizeBytes > maximumBackupBytes) throw new PayloadTooLargeException('Backup exceeds maximum size.');
-    return this.withInstallation(credentials, async (tx, installationId, companyId) => {
+    return this.withInstallation(credentials, async (tx, installationId, companyId, company) => {
       if (input.companyId !== companyId) throw new NotFoundException('Backup company not found.');
       const existing = await tx.pmsCloudBackup.findUnique({ where: { id: input.backupId }, include: { upload: true } });
       if (existing) {
@@ -51,16 +51,18 @@ export class BackupTransferService {
             existing.recoveryKeyId !== (input.recoveryKeyId ?? null) || existing.sha256 !== input.sha256 || existing.sizeBytes !== BigInt(input.sizeBytes))
           throw new ConflictException('Backup identifier is unavailable.');
         if (existing.deletedAt || !existing.upload) throw new GoneException('Backup is no longer available.');
-        if (existing.verifiedAt) return { uploadId: existing.upload.id, partBytes, verified: true };
+        if (existing.verifiedAt) return { uploadId: existing.upload.id, partBytes, verified: true, expiresAt: existing.expiresAt };
+        this.ensureTransferAllowed(company, input.sizeBytes);
         if (existing.upload.expiresAt <= new Date()) {
           await tx.pmsBackupUpload.update({
             where: { id: existing.upload.id },
             data: { expiresAt: new Date(Date.now() + sessionLifetime), partsPurgedAt: null },
           });
         }
-        return { uploadId: existing.upload.id, partBytes, verified: false };
+        return { uploadId: existing.upload.id, partBytes, verified: false, expiresAt: existing.expiresAt };
       }
 
+      const policy = this.ensureTransferAllowed(company, input.sizeBytes);
       if (input.recoveryKeyId && !await tx.pmsBackupCompanyKey.findFirst({
         where: { id: input.recoveryKeyId, companyId }, select: { id: true },
       })) throw new NotFoundException('Recovery key not found for this company.');
@@ -69,9 +71,7 @@ export class BackupTransferService {
         where: { companyId, purgedAt: null },
         _sum: { sizeBytes: true },
       });
-      const quota = Number(this.config.get('BACKUP_COMPANY_QUOTA_BYTES', 5 * 1024 ** 3));
-      if (!Number.isSafeInteger(quota) || quota <= 0) throw new ServiceUnavailableException('Backup quota is unavailable.');
-      if ((usage._sum.sizeBytes ?? 0n) + BigInt(input.sizeBytes) > BigInt(quota))
+      if ((usage._sum.sizeBytes ?? 0n) + BigInt(input.sizeBytes) > policy.quotaBytes)
         throw new PayloadTooLargeException('Company backup quota exceeded.');
       const totalQuota = Number(this.config.get('BACKUP_TOTAL_QUOTA_BYTES', 50 * 1024 ** 3));
       if (!Number.isSafeInteger(totalQuota) || totalQuota <= 0)
@@ -85,30 +85,29 @@ export class BackupTransferService {
       if ((globalUsage._sum.sizeBytes ?? 0n) + BigInt(input.sizeBytes) > BigInt(totalQuota))
         throw new PayloadTooLargeException('Global backup quota exceeded.');
 
-      const retentionDays = Number(this.config.get('BACKUP_RETENTION_DAYS', 90));
-      if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 3650)
-        throw new ServiceUnavailableException('Backup retention policy is unavailable.');
       const now = Date.now();
+      const expiresAt = new Date(now + policy.retentionDays * day);
       const upload = await tx.pmsBackupUpload.create({
         data: {
           expiresAt: new Date(now + sessionLifetime),
           backup: { create: {
             id: input.backupId, companyId, sourceInstallationId: installationId,
             sizeBytes: BigInt(input.sizeBytes), sha256: input.sha256, applicationVersion: input.applicationVersion,
-            schemaVersion: input.schemaVersion, recoveryKeyId: input.recoveryKeyId, expiresAt: new Date(now + retentionDays * day),
+            schemaVersion: input.schemaVersion, recoveryKeyId: input.recoveryKeyId, expiresAt,
           } },
         },
       });
-      return { uploadId: upload.id, partBytes, verified: false };
+      return { uploadId: upload.id, partBytes, verified: false, expiresAt };
     });
   }
 
   async status(credentials: InstallationCredentials, uploadId: string) {
     const storage = this.requireStorage();
-    return this.withInstallation(credentials, async (tx, installationId, companyId) => {
+    return this.withInstallation(credentials, async (tx, installationId, companyId, company) => {
       const upload = await this.getUpload(tx, uploadId, installationId, companyId);
       return {
         verified: Boolean(upload.backup.verifiedAt),
+        verifiedAt: upload.backup.verifiedAt,
         completedParts: upload.backup.verifiedAt ? [] : await storage.listParts(uploadId),
         partBytes,
       };
@@ -117,10 +116,11 @@ export class BackupTransferService {
 
   async putPart(credentials: InstallationCredentials, uploadId: string, part: number, body: Readable, signal: AbortSignal) {
     const storage = this.requireStorage();
-    return this.withInstallation(credentials, async (tx, installationId, companyId) => {
+    return this.withInstallation(credentials, async (tx, installationId, companyId, company) => {
       const { backup } = await this.getUpload(tx, uploadId, installationId, companyId);
       if (backup.verifiedAt) throw new ConflictException('Backup was already verified.');
       const size = Number(backup.sizeBytes);
+      this.ensureTransferAllowed(company, size);
       const remaining = size - part * partBytes;
       if (!Number.isSafeInteger(part) || part < 0 || remaining <= 0) throw new BadRequestException('Invalid part number.');
       try {
@@ -134,10 +134,12 @@ export class BackupTransferService {
 
   async complete(credentials: InstallationCredentials, uploadId: string) {
     const storage = this.requireStorage();
-    return this.withInstallation(credentials, async (tx, installationId, companyId) => {
+    return this.withInstallation(credentials, async (tx, installationId, companyId, company) => {
       const { backup } = await this.getUpload(tx, uploadId, installationId, companyId);
-      if (!backup.verifiedAt) {
+      let verifiedAt = backup.verifiedAt;
+      if (!verifiedAt) {
         const size = Number(backup.sizeBytes);
+        this.ensureTransferAllowed(company, size);
         const count = Math.ceil(size / partBytes);
         const parts = await storage.listParts(uploadId);
         if (parts.length !== count) throw new ConflictException('Upload is incomplete.');
@@ -147,9 +149,10 @@ export class BackupTransferService {
           if (error instanceof BackupStorageIntegrityError) throw new ConflictException(error.message);
           throw error;
         }
-        await tx.pmsCloudBackup.update({ where: { id: backup.id }, data: { verifiedAt: new Date() } });
+        verifiedAt = new Date();
+        await tx.pmsCloudBackup.update({ where: { id: backup.id }, data: { verifiedAt } });
       }
-      return { backupId: backup.id, verified: true };
+      return { backupId: backup.id, verified: true, verifiedAt };
     });
   }
 
@@ -173,6 +176,13 @@ export class BackupTransferService {
     return upload;
   }
 
+  private ensureTransferAllowed(company: CompanyBackupOverrides, size: number) {
+    const policy = companyBackupPolicy(this.config, company);
+    if (!policy.cloudUploadsEnabled) throw new ForbiddenException('Company cloud upload is disabled.');
+    if (size > policy.maxArchiveBytes) throw new PayloadTooLargeException('Backup exceeds company maximum size.');
+    return policy;
+  }
+
   private requireStorage() {
     if (!this.storage) throw new ServiceUnavailableException('Backup storage is unavailable.');
     return this.storage;
@@ -180,13 +190,14 @@ export class BackupTransferService {
 
   private withInstallation<T>(
     credentials: InstallationCredentials,
-    action: (tx: Prisma.TransactionClient, installationId: string, companyId: string) => Promise<T>,
+    action: (tx: Prisma.TransactionClient, installationId: string, companyId: string, company: CompanyBackupOverrides) => Promise<T>,
   ) {
     return this.database.$transaction(async (tx) => {
       const binding = await this.installations.authorizeBackupInstallation(tx, credentials.licenseKey, credentials.fingerprint);
       // Serialize quota reservations and part publication across service processes.
       await tx.$queryRaw`SELECT id FROM pms_backup_companies WHERE id=${binding.companyId}::uuid FOR UPDATE`;
-      return action(tx, binding.installationId, binding.companyId);
+      const company = await tx.pmsBackupCompany.findUniqueOrThrow({ where: { id: binding.companyId } });
+      return action(tx, binding.installationId, binding.companyId, company);
     }, { maxWait: 5_000, timeout: 60_000 });
   }
 }

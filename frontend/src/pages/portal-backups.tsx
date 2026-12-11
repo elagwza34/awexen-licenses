@@ -32,6 +32,12 @@ function BackupSession() {
     enabled: Boolean(company),
   });
 
+  const restores = useQuery({
+    queryKey: ['portal', 'backup-restore-history', revision, company?.id],
+    queryFn: () => portalApi.backupRestoreHistory(company!.id),
+    enabled: Boolean(company),
+  });
+
   async function remove(backup: PortalBackup) {
     if (!company || !window.confirm('حذف النسخة السحابية بتاريخ ' + date(backup.createdAt) +
       ' وحجم ' + BigInt(backup.sizeBytes).toLocaleString('ar') + ' بايت؟')) return;
@@ -86,6 +92,10 @@ function BackupSession() {
           {usage.data && <p className="text-sm text-muted-foreground">
             المساحة المحجوزة: {BigInt(usage.data.reservedBytes).toLocaleString('ar')} من {BigInt(usage.data.quotaBytes).toLocaleString('ar')} بايت
           </p>}
+          {usage.data && <p className="text-sm text-muted-foreground">
+            سياسة الاحتفاظ للنسخ الجديدة: {usage.data.retentionDays} يوم.
+            {!usage.data.cloudUploadsEnabled && ' الرفع السحابي متوقف وفق سياسة الشركة.'}
+          </p>}
           {records.isPending && <p role="status">جارٍ تحميل النسخ…</p>}
           {records.isError && <p role="alert">تعذّر تحميل النسخ الاحتياطية.</p>}
           {records.isSuccess && records.data.length === 0 && <p>لا توجد نسخ احتياطية في هذه الصفحة.</p>}
@@ -111,6 +121,19 @@ function BackupSession() {
             <Button variant="outline" disabled={page === 0 || records.isFetching} onClick={() => setPage(page - 1)}>السابق</Button>
             <Button variant="outline" disabled={records.data?.length !== 25 || records.isFetching} onClick={() => setPage(page + 1)}>التالي</Button>
           </div>
+          <section className="space-y-2">
+            <h3 className="font-semibold">سجل الاستعادة</h3>
+            <p className="text-sm text-muted-foreground">الاستعادة تتطلب خادماً مسجلاً للشركة ومفتاح الاستعادة المعتمد.</p>
+            {restores.isPending && <p role="status">جارٍ تحميل سجل الاستعادة…</p>}
+            {restores.isError && <p role="alert">تعذّر تحميل سجل الاستعادة.</p>}
+            {restores.isSuccess && restores.data.length === 0 && <p>لا توجد عمليات استعادة مسجلة.</p>}
+            <ul className="divide-y">{restores.data?.map((restore) => (
+              <li className="flex flex-wrap justify-between gap-2 py-2" key={restore.id}>
+                <span>{date(restore.startedAt)}</span>
+                <span>{restore.succeeded === null ? 'لم تُسجل النتيجة' : restore.succeeded ? 'نجحت' : 'فشلت'}</span>
+              </li>
+            ))}</ul>
+          </section>
         </>}
         {message && <p role="status">{message}</p>}
       </CardContent>
