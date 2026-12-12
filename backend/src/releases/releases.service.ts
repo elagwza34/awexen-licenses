@@ -270,6 +270,7 @@ export class ReleasesService {
 
     return {
       data: {
+        ...releaseManifestFor(latest),
         version: latest.version,
         buildNumber: latest.buildNumber,
         platform: latest.platform,
@@ -278,11 +279,31 @@ export class ReleasesService {
         downloadUrl: latest.downloadUrl,
         // The client verifies the download against this before running it.
         checksum: latest.checksum,
+        sha256: latest.checksum,
         fileSize: latest.fileSize,
         isRequired: latest.isRequired,
         minSupportedVersion: latest.minSupportedVersion,
         releaseNotes: latest.releaseNotes,
       },
     };
+  }
+}
+
+function releaseManifestFor(release: { version: string; platform: string; channel: string;
+  downloadUrl: string | null; checksum: string | null; fileSize: bigint | null }) {
+  const configured = process.env.PMS_RELEASE_MANIFEST;
+  if (!configured || configured.length > 20_000) return {};
+  try {
+    const { manifest, manifestSignature } = JSON.parse(configured);
+    if (typeof manifest !== 'string' || typeof manifestSignature !== 'string') return {};
+    const claims = JSON.parse(Buffer.from(manifest, 'base64').toString('utf8'));
+    if (claims.format !== 'PMS-UPDATE-V1' ||
+        claims.version !== release.version || claims.platform !== release.platform ||
+        claims.channel !== release.channel || claims.downloadUrl !== release.downloadUrl ||
+        typeof claims.sha256 !== 'string' || claims.sha256.toLowerCase() !== release.checksum?.toLowerCase() ||
+        !Number.isSafeInteger(claims.fileSize) || BigInt(claims.fileSize) !== release.fileSize || !(Date.parse(claims.expiresAt) > Date.now())) return {};
+    return { manifest, manifestSignature };
+  } catch {
+    return {};
   }
 }
