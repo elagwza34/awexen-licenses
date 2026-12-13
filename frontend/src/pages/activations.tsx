@@ -117,7 +117,7 @@ export function ActivationsPage() {
         </TabsList>
 
         <TabsContent value="validations">
-          <div className="mb-3 flex flex-wrap gap-1.5">
+          <div className="mb-3 flex flex-wrap gap-1.5 justify-start">
             <Button size="sm" variant={status === '' ? 'default' : 'outline'} onClick={() => { setStatus(''); setPage(1); }}>
               الكل
             </Button>
