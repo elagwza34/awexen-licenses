@@ -2,6 +2,7 @@ import {
   Archive,
   CreditCard,
   Gauge,
+  HelpCircle,
   KeyRound,
   ReceiptText,
   UserCog,
@@ -58,6 +59,13 @@ export const PORTAL_NAV: PortalNavItem[] = [
     path: '/portal/requests',
     icon: ReceiptText,
     description: 'طلباتك وحالة مراجعتها',
+  },
+  {
+    label: 'الدعم الفني',
+    labelEn: 'Support',
+    path: '/portal/support',
+    icon: HelpCircle,
+    description: 'فتح تذكرة دعم جديد أو متابعة تذاكر existentes',
   },
   {
     label: 'حسابي',

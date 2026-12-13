@@ -284,4 +284,10 @@ export const portalApi = {
       { method: 'POST', body: form, isForm: true },
     );
   },
+
+  createTicket: (body: { subject: string; type: string; description: string }) =>
+    portalRequest<{ id: number; status: string; message: string }>(
+      '/portal/support-tickets',
+      { method: 'POST', body },
+    ),
 };

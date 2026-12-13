@@ -69,17 +69,17 @@ export function DataTable<T>({
         <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center">
           {onSearchChange && (
             <div className="relative w-full sm:max-w-xs">
-              <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Search className="pointer-events-none absolute end-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={search ?? ''}
                 onChange={(event) => onSearchChange(event.target.value)}
                 placeholder={searchPlaceholder}
-                className="ps-9"
+                className="pe-9"
                 aria-label={searchPlaceholder}
               />
             </div>
           )}
-          {toolbar && <div className="flex flex-wrap items-center gap-2">{toolbar}</div>}
+          {toolbar && <div className="flex flex-wrap items-center gap-2 justify-start">{toolbar}</div>}
         </div>
       )}
 
@@ -123,19 +123,7 @@ export function DataTable<T>({
           <p className="text-muted-foreground">
             إجمالي <span className="font-medium text-foreground">{total}</span> سجل
           </p>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={page <= 1 || isLoading}
-              onClick={() => onPageChange(page - 1)}
-            >
-              <ChevronRight />
-              السابق
-            </Button>
-            <span className="text-xs text-muted-foreground">
-              {page} / {totalPages}
-            </span>
+          <div className="flex items-center gap-2 flex-row-reverse">
             <Button
               variant="outline"
               size="sm"
@@ -144,6 +132,18 @@ export function DataTable<T>({
             >
               التالي
               <ChevronLeft />
+            </Button>
+            <span className="text-xs text-muted-foreground">
+              {page} / {totalPages}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page <= 1 || isLoading}
+              onClick={() => onPageChange(page - 1)}
+            >
+              <ChevronRight />
+              السابق
             </Button>
           </div>
         </div>

@@ -297,13 +297,9 @@ function Pager({
 }) {
   if (total === 0) return null;
   return (
-    <div className="mt-3 flex items-center justify-between text-sm">
+    <div className="mt-3 flex items-center justify-between text-sm flex-row-reverse">
       <p className="text-muted-foreground">إجمالي {total} سجل</p>
-      <div className="flex items-center gap-2">
-        <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
-          السابق
-        </Button>
-        <span className="text-xs text-muted-foreground">{page} / {totalPages}</span>
+      <div className="flex items-center gap-2 flex-row-reverse">
         <Button
           size="sm"
           variant="outline"
@@ -311,6 +307,15 @@ function Pager({
           onClick={() => onPageChange(page + 1)}
         >
           التالي
+        </Button>
+        <span className="text-xs text-muted-foreground">{page} / {totalPages}</span>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={page <= 1}
+          onClick={() => onPageChange(page - 1)}
+        >
+          السابق
         </Button>
       </div>
     </div>

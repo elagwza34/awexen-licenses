@@ -1,5 +1,6 @@
 import { AdminBackupsPage } from '@/pages/admin-backups';
 import { PortalBackupsPage } from '@/pages/portal-backups';
+import { PortalSupportPage } from '@/pages/portal-support';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AdminLayout } from '@/layouts/admin-layout';
@@ -88,6 +89,7 @@ export default function App() {
                   <Route path="/portal/requests" element={<PortalRequestsPage />} />
                   <Route path="/portal/download" element={<PortalDownloadPage />} />
                   <Route path="/portal/account" element={<PortalAccountPage />} />
+                  <Route path="/portal/support" element={<PortalSupportPage />} />
                 </Route>
               </Route>
 
