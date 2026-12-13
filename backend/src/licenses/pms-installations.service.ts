@@ -51,7 +51,7 @@ export class PmsInstallationsService {
     });
     if (!binding || binding.company.customerId !== license.customerId)
       throw new ForbiddenException('Server is not bound to a backup company.');
-    return binding;
+    return { ...binding, licenseId: license.id, planPolicy: license.plan.backupPolicy, licensePolicy: license.backupPolicy };
   }
 
   async serverGrant(licenseKey: string, fingerprint: string) {

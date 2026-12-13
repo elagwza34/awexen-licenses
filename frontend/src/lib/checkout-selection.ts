@@ -4,6 +4,15 @@ export function portalReturnLocation(location: { pathname: string; search: strin
   return location.pathname + location.search + location.hash;
 }
 
+/** Initialize only once per navigation context; query refreshes must preserve user edits. */
+export function initializeSubscriptionSelection(
+  source: { id: number; planId: number; billingInterval: string } | undefined,
+  context: string,
+  initializedContext: string | null,
+) {
+  if (!source || context === initializedContext) return null;
+  return { planId: source.planId, interval: source.billingInterval === 'YEARLY' ? 'YEARLY' as const : 'MONTHLY' as const, subscriptionId: source.id };
+}
 interface CheckoutPlan {
   id: number;
   key: string;

@@ -63,18 +63,35 @@ export class BackupLifecycle {
           const record = await tx.pmsCloudBackup.findUnique({ where: { id: candidate.id }, include: { upload: true } });
           if (!record) return;
           const sessionExpired = !record.verifiedAt && record.upload && record.upload.expiresAt <= now;
-          const purge = !record.purgedAt && (record.deletedAt || record.expiresAt <= now);
+          // Keep a recovery window open until a newer verified copy exists.
+          if (record.verifiedAt && !record.deletedAt && !record.purgedAt && record.expiresAt <= now) {
+            const newer = await tx.pmsCloudBackup.findFirst({
+              where: { companyId: record.companyId, sourceLicenseId: record.sourceLicenseId,
+                ...(record.recoveryKeyId ? { recoveryKeyId: { not: null } } : {}), deletedAt: null, purgedAt: null, verifiedAt: { not: null },
+                OR: [{ createdAt: { gt: record.createdAt } }, { createdAt: record.createdAt, id: { gt: record.id } }] },
+              select: { id: true },
+            });
+            if (!newer) {
+              await tx.pmsCloudBackup.update({ where: { id: record.id },
+                data: { expiresAt: new Date(now.getTime() + 86400000) } });
+              return;
+            }
+          }
+          const purge = !record.purgedAt && (record.deletedAt || record.expiresAt <= now || sessionExpired);
           if (record.upload && !record.upload.partsPurgedAt && (purge || record.verifiedAt || sessionExpired)) {
             await storage.clearParts(record.upload.id);
-            if (sessionExpired && !purge) await storage.remove(record.storageKey);
             await tx.pmsBackupUpload.update({ where: { id: record.upload.id }, data: { partsPurgedAt: now } });
           }
           if (purge && !await tx.pmsBackupRestore.count({
             where: { backupId: record.id, finishedAt: null, expiresAt: { gt: now } },
           })) {
             await storage.remove(record.storageKey);
+            await tx.auditLog.create({ data: { action: sessionExpired ? 'pms.backup.session.expired' : 'pms.backup.purged',
+              entity: AuditEntity.CUSTOMER, entityId: String((await tx.pmsBackupCompany.findUniqueOrThrow({
+                where: { id: record.companyId }, select: { customerId: true } })).customerId),
+              metadata: { companyId: record.companyId, backupId: record.id, licenseId: record.sourceLicenseId } } });
             await tx.pmsCloudBackup.update({
-              where: { id: record.id }, data: { purgedAt: now, deletedAt: record.deletedAt ?? now },
+              where: { id: record.id }, data: { purgedAt: now, deletedAt: sessionExpired ? record.deletedAt : record.deletedAt ?? now },
             });
           }
         });

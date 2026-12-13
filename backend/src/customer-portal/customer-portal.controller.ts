@@ -128,8 +128,9 @@ export class CustomerPortalController {
     @CurrentCustomer() customer: { id: number },
     @Param('companyId', new ParseUUIDPipe({ version: '4' })) companyId: string,
     @Query('page', new DefaultValuePipe(0), ParseIntPipe) page: number,
+    @Query('type') type?: string,
   ) {
-    return this.portal.listCloudBackups(customer.id, companyId, page);
+    return this.portal.listCloudBackups(customer.id, companyId, page, type);
   }
 
   @Get('overview')

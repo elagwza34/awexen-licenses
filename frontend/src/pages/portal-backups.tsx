@@ -14,6 +14,7 @@ export function PortalBackupsPage() {
 function BackupSession() {
   const revision = getPortalSessionRevision();
   const [selected, setSelected] = useState('');
+  const [filter, setFilter] = useState("");
   const [page, setPage] = useState(0);
   const [downloading, setDownloading] = useState('');
   const [message, setMessage] = useState('');
@@ -21,8 +22,8 @@ function BackupSession() {
   const companies = useQuery({ queryKey: ['portal', 'backup-companies', revision], queryFn: portalApi.backupCompanies });
   const company = companies.data?.find((row) => row.id === selected) ?? companies.data?.[0];
   const records = useQuery({
-    queryKey: ['portal', 'backups', revision, company?.id, page],
-    queryFn: () => portalApi.backups(company!.id, page),
+    queryKey: ['portal', 'backups', revision, company?.id, page, filter],
+    queryFn: () => portalApi.backups(company!.id, page, filter),
     enabled: Boolean(company),
   });
 
@@ -96,6 +97,15 @@ function BackupSession() {
             سياسة الاحتفاظ للنسخ الجديدة: {usage.data.retentionDays} يوم.
             {!usage.data.cloudUploadsEnabled && ' الرفع السحابي متوقف وفق سياسة الشركة.'}
           </p>}
+          <details className="text-sm"><summary>استعادة البيانات بأمان</summary>
+            نزّل النسخة المشفّرة واحتفظ بها في مكان آمن. للاستعادة على جهاز بديل، فعّل خادم الشركة بنفس الرخصة أولاً.
+            يتطلب استرداد المفتاح المُدار التحقق من كلمة مرور حسابك. لا ترسل كلمة المرور أو مفتاح الاستعادة للدعم.
+          </details>
+          <label>نوع النسخة
+            <select className="mx-2 rounded border bg-background p-2" value={filter} onChange={e => { setFilter(e.target.value); setPage(0); }}>
+              <option value="">الكل</option><option value="manual">يدوية</option><option value="automatic">تلقائية</option>
+            </select>
+          </label>
           {records.isPending && <p role="status">جارٍ تحميل النسخ…</p>}
           {records.isError && <p role="alert">تعذّر تحميل النسخ الاحتياطية.</p>}
           {records.isSuccess && records.data.length === 0 && <p>لا توجد نسخ احتياطية في هذه الصفحة.</p>}
@@ -103,6 +113,8 @@ function BackupSession() {
             {records.data?.map((backup) => (
               <li className="flex flex-wrap items-center justify-between gap-3 py-3" key={backup.id}>
                 <div>
+                  <p>تم التحقق من سلامة الملف · {backup.backupType === 'automatic' ? 'تلقائية' : backup.backupType === 'manual' ? 'يدوية' : 'نسخة سابقة'}
+                    {backup.sourceLicenseId && ' · رخصة رقم ' + backup.sourceLicenseId}</p>
                   <p>{date(backup.createdAt)} · {BigInt(backup.sizeBytes).toLocaleString('ar')} بايت</p>
                   <p className="text-sm text-muted-foreground">الإصدار {backup.applicationVersion} · تنتهي {date(backup.expiresAt)}</p>
                 </div>

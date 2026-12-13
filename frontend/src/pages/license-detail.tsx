@@ -1,3 +1,4 @@
+import { LicenseBackupPolicy } from './license-backup-policy';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'react-router-dom';
 import { useState } from 'react';
@@ -262,6 +263,7 @@ export function LicenseDetailPage() {
           </div>
         )}
       </header>
+      {can('backups.view') && <LicenseBackupPolicy key={id} id={Number(id)} editable={can('backups.manage')} />}
 
       {/* Quick stats */}
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

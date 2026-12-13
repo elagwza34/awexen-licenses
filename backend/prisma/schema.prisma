@@ -387,6 +387,7 @@ model SoftwareSystem {
 }
 
 model Plan {
+  backupPolicy Json? @map("backup_policy")
   systemId Int @default(1) @map("system_id")
   system SoftwareSystem @relation(fields: [systemId], references: [id], onDelete: Restrict)
   id              Int             @id @default(autoincrement())
@@ -566,6 +567,7 @@ model Subscription {
 // ===========================================================================
 
 model License {
+  backupPolicy Json? @map("backup_policy")
   pmsInstallation PmsInstallation?
   id             Int           @id @default(autoincrement())
   /// Human-facing key, e.g. "PROD-7F3A-92KD-0XLM-QP4E". Unique forever —
@@ -969,6 +971,8 @@ model PmsBackupCompanyInstallation {
 }
 
 model PmsCloudBackup {
+  sourceLicenseId Int? @map("source_license_id")
+  backupType String? @map("backup_type") @db.VarChar(12)
   id                     String @id @db.Uuid
   companyId              String @map("company_id") @db.Uuid
   company                PmsBackupCompany @relation(fields: [companyId], references: [id], onDelete: Restrict)
@@ -990,6 +994,7 @@ model PmsCloudBackup {
 
   @@index([companyId, createdAt, id])
   @@index([expiresAt])
+  @@index([sourceLicenseId, purgedAt], map: "backup_license_usage")
   @@map("pms_cloud_backups")
 }
 

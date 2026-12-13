@@ -1,3 +1,5 @@
+import { resolvePolicy } from './license-backup-policy';
+import { AuditEntity } from '@prisma/client';
 import { companyBackupPolicy, maximumBackupBytes, type CompanyBackupOverrides } from './company-backup-policy';
 import {
   BadRequestException, ConflictException, ForbiddenException, GoneException, Inject, Injectable,
@@ -20,7 +22,10 @@ export interface InstallationCredentials {
   fingerprint: string;
 }
 
+type Scope = CompanyBackupOverrides & { licenseId: number; rights: ReturnType<typeof resolvePolicy>['effective'] };
+
 export interface BackupInitialization {
+  backupType?: string;
   backupId: string;
   companyId: string;
   recoveryKeyId?: string;
@@ -39,6 +44,24 @@ export class BackupTransferService {
     @Inject(BACKUP_STORAGE) private readonly storage: BackupStorage | null,
   ) {}
 
+  async policy(credentials: InstallationCredentials) {
+    return this.withInstallation(credentials, async (tx, installationId, companyId, scope) => {
+      const company = companyBackupPolicy(this.config, scope);
+      const usage = await tx.pmsCloudBackup.aggregate({
+        where: { companyId, purgedAt: null }, _sum: { sizeBytes: true },
+      });
+      const license = await tx.pmsCloudBackup.aggregate({
+        where: { sourceLicenseId: scope.licenseId, purgedAt: null }, _sum: { sizeBytes: true }, _count: true,
+      });
+      const reservedBytes = Number(usage._sum.sizeBytes ?? 0n);
+      const availableBytes = Math.max(0, Math.min(Number(company.quotaBytes) - reservedBytes,
+        scope.rights.quotaBytes - Number(license._sum.sizeBytes ?? 0n)));
+      return { installationId, companyId, reservedBytes, availableBytes, intervalHours: scope.rights.intervalHours,
+        enabled: company.cloudUploadsEnabled && scope.rights.enabled, manual: scope.rights.manual,
+        automatic: scope.rights.automatic, countRemaining: Math.max(0, scope.rights.maxCount - license._count) };
+    });
+  }
+
   async initialize(credentials: InstallationCredentials, input: BackupInitialization) {
     this.requireStorage();
     if (input.sizeBytes < 92) throw new BadRequestException('Cloud backup archive is truncated.');
@@ -47,26 +70,47 @@ export class BackupTransferService {
       if (input.companyId !== companyId) throw new NotFoundException('Backup company not found.');
       const existing = await tx.pmsCloudBackup.findUnique({ where: { id: input.backupId }, include: { upload: true } });
       if (existing) {
-        if (existing.sourceInstallationId !== installationId || existing.companyId !== companyId ||
+        if ((existing.sourceLicenseId !== null && existing.sourceLicenseId !== company.licenseId) || existing.sourceInstallationId !== installationId || existing.companyId !== companyId ||
             existing.recoveryKeyId !== (input.recoveryKeyId ?? null) || existing.sha256 !== input.sha256 || existing.sizeBytes !== BigInt(input.sizeBytes))
           throw new ConflictException('Backup identifier is unavailable.');
-        if (existing.deletedAt || !existing.upload) throw new GoneException('Backup is no longer available.');
-        if (existing.verifiedAt) return { uploadId: existing.upload.id, partBytes, verified: true, expiresAt: existing.expiresAt };
-        this.ensureTransferAllowed(company, input.sizeBytes);
-        if (existing.upload.expiresAt <= new Date()) {
-          await tx.pmsBackupUpload.update({
-            where: { id: existing.upload.id },
-            data: { expiresAt: new Date(Date.now() + sessionLifetime), partsPurgedAt: null },
-          });
+        if (existing.purgedAt && !existing.deletedAt && !existing.verifiedAt && existing.upload) {
+          // A cleaned session must reserve capacity again. Never revive a verified deletion.
+          if (existing.backupType !== (input.backupType ?? null)) throw new ConflictException('Backup type changed.');
+          await tx.pmsBackupUpload.delete({ where: { id: existing.upload.id } });
+          await tx.pmsCloudBackup.delete({ where: { id: existing.id } });
+        } else {
+          if (existing.purgedAt || existing.deletedAt || !existing.upload) throw new GoneException('Backup is no longer available.');
+          if (existing.verifiedAt) return { uploadId: existing.upload.id, partBytes, verified: true, expiresAt: existing.expiresAt };
+          this.ensureTransferAllowed(company, input.sizeBytes, existing.backupType);
+          if (existing.upload.expiresAt <= new Date()) {
+            await tx.pmsBackupUpload.update({
+              where: { id: existing.upload.id },
+              data: { expiresAt: new Date(Date.now() + sessionLifetime), partsPurgedAt: null },
+            });
+          }
+          return { uploadId: existing.upload.id, partBytes, verified: false, expiresAt: existing.expiresAt };
         }
-        return { uploadId: existing.upload.id, partBytes, verified: false, expiresAt: existing.expiresAt };
       }
 
-      const policy = this.ensureTransferAllowed(company, input.sizeBytes);
+      const policy = this.ensureTransferAllowed(company, input.sizeBytes, input.backupType);
       if (input.recoveryKeyId && !await tx.pmsBackupCompanyKey.findFirst({
         where: { id: input.recoveryKeyId, companyId }, select: { id: true },
       })) throw new NotFoundException('Recovery key not found for this company.');
 
+      if (input.backupType === 'automatic' && !company.rights.manual) {
+        const recent = await tx.pmsCloudBackup.findFirst({ where: {
+          sourceLicenseId: company.licenseId, backupType: 'automatic', purgedAt: null,
+          createdAt: { gt: new Date(Date.now() - company.rights.intervalHours * 3600000) },
+        }, select: { id: true } });
+        if (recent) throw new ForbiddenException('Automatic backup interval has not elapsed.');
+      }
+      const licenseUsage = await tx.pmsCloudBackup.aggregate({
+        where: { sourceLicenseId: company.licenseId, purgedAt: null },
+        _sum: { sizeBytes: true }, _count: true,
+      });
+      if (licenseUsage._count >= company.rights.maxCount ||
+          (licenseUsage._sum.sizeBytes ?? 0n) + BigInt(input.sizeBytes) > BigInt(company.rights.quotaBytes))
+        throw new PayloadTooLargeException('License backup allowance exceeded.');
       const usage = await tx.pmsCloudBackup.aggregate({
         where: { companyId, purgedAt: null },
         _sum: { sizeBytes: true },
@@ -92,11 +136,14 @@ export class BackupTransferService {
           expiresAt: new Date(now + sessionLifetime),
           backup: { create: {
             id: input.backupId, companyId, sourceInstallationId: installationId,
+            sourceLicenseId: company.licenseId, backupType: input.backupType,
             sizeBytes: BigInt(input.sizeBytes), sha256: input.sha256, applicationVersion: input.applicationVersion,
             schemaVersion: input.schemaVersion, recoveryKeyId: input.recoveryKeyId, expiresAt,
           } },
         },
       });
+      await tx.auditLog.create({ data: { action: 'pms.backup.started', entity: AuditEntity.LICENSE,
+        entityId: String(company.licenseId), metadata: { companyId, installationId, backupId: input.backupId } } });
       return { uploadId: upload.id, partBytes, verified: false, expiresAt };
     });
   }
@@ -106,6 +153,7 @@ export class BackupTransferService {
     return this.withInstallation(credentials, async (tx, installationId, companyId, company) => {
       const upload = await this.getUpload(tx, uploadId, installationId, companyId);
       return {
+        backupId: upload.backup.id, sha256: upload.backup.sha256, sizeBytes: Number(upload.backup.sizeBytes),
         verified: Boolean(upload.backup.verifiedAt),
         verifiedAt: upload.backup.verifiedAt,
         completedParts: upload.backup.verifiedAt ? [] : await storage.listParts(uploadId),
@@ -120,7 +168,7 @@ export class BackupTransferService {
       const { backup } = await this.getUpload(tx, uploadId, installationId, companyId);
       if (backup.verifiedAt) throw new ConflictException('Backup was already verified.');
       const size = Number(backup.sizeBytes);
-      this.ensureTransferAllowed(company, size);
+      this.ensureTransferAllowed(company, size, backup.backupType);
       const remaining = size - part * partBytes;
       if (!Number.isSafeInteger(part) || part < 0 || remaining <= 0) throw new BadRequestException('Invalid part number.');
       try {
@@ -139,7 +187,7 @@ export class BackupTransferService {
       let verifiedAt = backup.verifiedAt;
       if (!verifiedAt) {
         const size = Number(backup.sizeBytes);
-        this.ensureTransferAllowed(company, size);
+        this.ensureTransferAllowed(company, size, backup.backupType);
         const count = Math.ceil(size / partBytes);
         const parts = await storage.listParts(uploadId);
         if (parts.length !== count) throw new ConflictException('Upload is incomplete.');
@@ -151,8 +199,10 @@ export class BackupTransferService {
         }
         verifiedAt = new Date();
         await tx.pmsCloudBackup.update({ where: { id: backup.id }, data: { verifiedAt } });
+        await tx.auditLog.create({ data: { action: 'pms.backup.verified', entity: AuditEntity.LICENSE,
+          entityId: String(company.licenseId), metadata: { companyId, installationId, backupId: backup.id } } });
       }
-      return { backupId: backup.id, verified: true, verifiedAt };
+      return { backupId: backup.id, sizeBytes: Number(backup.sizeBytes), sha256: backup.sha256, verified: true, verifiedAt };
     });
   }
 
@@ -171,13 +221,18 @@ export class BackupTransferService {
       include: { backup: true },
     });
     if (!upload) throw new NotFoundException('Backup upload not found.');
-    if (upload.backup.deletedAt || (!upload.backup.verifiedAt && upload.expiresAt <= new Date()))
+    if (upload.backup.purgedAt || upload.backup.deletedAt || (!upload.backup.verifiedAt && upload.expiresAt <= new Date()))
       throw new GoneException('Upload is no longer available.');
     return upload;
   }
 
-  private ensureTransferAllowed(company: CompanyBackupOverrides, size: number) {
+  private ensureTransferAllowed(company: Scope, size: number, kind?: string | null) {
     const policy = companyBackupPolicy(this.config, company);
+    const rights = company.rights;
+    if (!rights.enabled || !(kind === 'manual' ? rights.manual : kind === 'automatic' ? rights.automatic : rights.manual && rights.automatic))
+      throw new ForbiddenException('Backup type disabled.');
+    policy.maxArchiveBytes = Math.min(policy.maxArchiveBytes, rights.maxArchiveBytes);
+    if (rights.retentionDays) policy.retentionDays = rights.retentionDays;
     if (!policy.cloudUploadsEnabled) throw new ForbiddenException('Company cloud upload is disabled.');
     if (size > policy.maxArchiveBytes) throw new PayloadTooLargeException('Backup exceeds company maximum size.');
     return policy;
@@ -190,14 +245,14 @@ export class BackupTransferService {
 
   private withInstallation<T>(
     credentials: InstallationCredentials,
-    action: (tx: Prisma.TransactionClient, installationId: string, companyId: string, company: CompanyBackupOverrides) => Promise<T>,
+    action: (tx: Prisma.TransactionClient, installationId: string, companyId: string, company: Scope) => Promise<T>,
   ) {
     return this.database.$transaction(async (tx) => {
       const binding = await this.installations.authorizeBackupInstallation(tx, credentials.licenseKey, credentials.fingerprint);
       // Serialize quota reservations and part publication across service processes.
       await tx.$queryRaw`SELECT id FROM pms_backup_companies WHERE id=${binding.companyId}::uuid FOR UPDATE`;
       const company = await tx.pmsBackupCompany.findUniqueOrThrow({ where: { id: binding.companyId } });
-      return action(tx, binding.installationId, binding.companyId, company);
+      return action(tx, binding.installationId, binding.companyId, { ...company, licenseId: binding.licenseId, rights: resolvePolicy(binding.planPolicy, binding.licensePolicy).effective });
     }, { maxWait: 5_000, timeout: 60_000 });
   }
 }

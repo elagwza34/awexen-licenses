@@ -179,6 +179,8 @@ async function portalRequest<T>(
 }
 
 export interface PortalBackup {
+  sourceLicenseId?: number | null;
+  backupType?: string | null;
   id: string;
   sizeBytes: string;
   applicationVersion: string;
@@ -192,8 +194,8 @@ function backupPath(companyId: string) {
 
 export const portalApi = {
   backupCompanies: () => portalRequest<{ id: string; name: string }[]>('/portal/backup-companies'),
-  backups: (companyId: string, page: number) =>
-    portalRequest<PortalBackup[]>(backupPath(companyId) + '?page=' + page),
+  backups: (companyId: string, page: number, type = '') =>
+    portalRequest<PortalBackup[]>(backupPath(companyId) + '?page=' + page + (type ? '&type=' + encodeURIComponent(type) : '')),
   backupStorage: (companyId: string) => portalRequest<{ reservedBytes: string; quotaBytes: string; retentionDays: number; maxArchiveBytes: number; cloudUploadsEnabled: boolean }>(
     '/portal/backup-companies/' + encodeURIComponent(companyId) + '/storage',
   ),

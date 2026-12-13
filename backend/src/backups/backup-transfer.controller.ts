@@ -3,7 +3,7 @@ import {
   ParseIntPipe, ParseUUIDPipe, Post, Put, Req, UnauthorizedException,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import { IsInt, IsOptional, IsUUID, Matches, MaxLength, Min, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsUUID, Matches, MaxLength, Min, MinLength } from 'class-validator';
 import type { Request } from 'express';
 import { Public } from '../common/decorators';
 import { BackupInitialization, BackupTransferService } from './backup-transfer.service';
@@ -12,6 +12,7 @@ class InitializeBackupDto implements BackupInitialization {
   @IsUUID('4') backupId!: string;
   @IsUUID('4') companyId!: string;
   @IsOptional() @IsUUID('4') recoveryKeyId?: string;
+  @IsOptional() @IsIn(["manual", "automatic"]) backupType?: string;
   @IsInt() @Min(1) sizeBytes!: number;
   @Matches(/^[0-9a-f]{64}$/) sha256!: string;
   @MinLength(1) @MaxLength(40) applicationVersion!: string;
@@ -23,6 +24,11 @@ class InitializeBackupDto implements BackupInitialization {
 @Throttle({ default: { limit: 150, ttl: 60_000 } })
 export class BackupTransferController {
   constructor(private readonly transfer: BackupTransferService) {}
+
+  @Get('policy')
+  policy(@Req() request: Request) {
+    return this.transfer.policy(this.credentials(request));
+  }
 
   @Post('init')
   initialize(@Req() request: Request, @Body() input: InitializeBackupDto) {

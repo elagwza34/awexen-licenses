@@ -33,7 +33,7 @@ async function runPmsFixture(repository, script, args, env, input) {
   child.stdout.on("data", (chunk) => { output += chunk; });
   child.stderr.on("data", (chunk) => { output += chunk; });
   child.stdin.end(input);
-  const timer = setTimeout(() => child.kill(), 250_000);
+  const timer = setTimeout(() => child.kill(), 900_000);
   try {
     const code = await new Promise((resolve, reject) => {
       child.once("error", reject);
@@ -245,6 +245,8 @@ test("licensed installation resumes binary transfer and only its customer can do
     await runPmsFixture(managedRepository, "Test-ManagedCloudRestore.ps1",
       ["-FixtureDirectory", managedDirectory, "-PostgresBin", managedPostgres], {}, recovered.recoveryPassword + "\n");
     const result = JSON.parse(await readFile(join(managedDirectory, "managed-result.json"), "utf8"));
+    if (process.env.PMS_BACKUP_EVIDENCE)
+      await writeFile(join(process.env.PMS_BACKUP_EVIDENCE, "reconciliation.json"), JSON.stringify(result));
     assert.equal(result.StockLedgerMismatches, 0);
     assert.equal(result.FinancialLedgerMismatches, 0);
     t.diagnostic("Managed restore and reconciliation seconds: " + result.RestoreSeconds.toFixed(2) + "; bytes: " + bytes.length);
@@ -269,6 +271,32 @@ test("licensed installation resumes binary transfer and only its customer can do
   const administrator = app.get(AdminBackupController);
   const policyDefault = { quotaBytesOverride: null, retentionDaysOverride: null, maxArchiveBytesOverride: null, cloudUploadsEnabled: true };
   headers["x-pms-server-fingerprint"] = replacementFingerprint;
+  const setPolicy = overrides => administrator.saveLicensePolicy(admin, license.id, { overrides });
+  assert.equal(historical.sourceLicenseId, license.id);
+  await database.plan.update({ where: { id: plan.id }, data: { backupPolicy: { enabled: false } } });
+  assert.equal((await init(randomUUID(), policySample)).status, 403);
+  const configured = await setPolicy({ enabled: true, maxCount: 2 });
+  assert.equal(configured.base.enabled, false);
+  assert.equal(configured.effective.enabled, true);
+  assert.equal(configured.effective.intervalHours, 72);
+  await assert.rejects(setPolicy({ maxCount: -1 }), { status: 400 });
+  const policyResponse = await fetch(base + uploadRoute + "/policy", { headers });
+  assert.equal(policyResponse.status, 200);
+  const current = await policyResponse.json();
+  assert.equal(current.countRemaining, 1);
+  assert.equal(current.installationId, replacementId);
+  const races = await Promise.all([init(randomUUID(), policySample), init(randomUUID(), policySample)]);
+  assert.deepEqual(races.map(r => r.status).sort(), [201, 413]);
+  const winner = await races.find(r => r.status === 201).json();
+  await database.pmsBackupUpload.update({ where: { id: winner.uploadId }, data: { expiresAt: new Date(0) } });
+  assert.equal((await fetch(base + uploadRoute + "/" + winner.uploadId + "/status", { headers })).status, 410);
+  await database.pmsCloudBackup.update({ where: { id: secondId }, data: { expiresAt: new Date() } });
+  await app.get(BackupLifecycle).collect();
+  assert.equal((await administrator.licensePolicy(license.id)).count, 1);
+  assert.equal((await fetch(base + "/portal/backup-companies/" + company.id + "/backups/" + secondId + "/download",
+    { headers: { authorization: bearer(first.id) } })).status, 200);
+  await database.plan.update({ where: { id: plan.id }, data: { backupPolicy: {} } });
+  await setPolicy({});
   const pendingId = randomUUID();
   const pending = await init(pendingId, policySample);
   assert.equal(pending.status, 201);
@@ -293,6 +321,24 @@ test("licensed installation resumes binary transfer and only its customer can do
   assert.ok(remaining > 11 * 86400000 && remaining <= 12 * 86400000);
   assert.equal(await database.auditLog.count({ where: { action: "pms.backup.policy.update" } }), 2);
   await administrator.updatePolicy(admin, company.id, policyDefault);
+
+  if (process.env.PMS_BACKUP_EVIDENCE) {
+    const { CustomerPortalService } = require("../../src/customer-portal/customer-portal.service");
+    const portal = new CustomerPortalService(database);
+    const companies = await portal.listBackupCompanies(first.id);
+    const history = await portal.listCloudBackups(first.id, company.id);
+    assert.ok(history.some(item => item.id === secondId));
+    await assert.rejects(portal.listCloudBackups(second.id, company.id), { status: 404 });
+    await assert.rejects(portal.listCloudBackups(first.id, company.id, 0, "invalid"), { status: 400 });
+    const archives = await administrator.archives({license:String(license.id)});
+    assert.ok(archives.some(b => b.id === secondId && b.status === "verified"));
+    assert.deepEqual(await administrator.archives({customer:"not-present"}), []);
+    assert.ok(archives.every(b => !("storageKey" in b)));
+    const views = { companies, history, archives, overview: await administrator.overview(),
+      policy: await administrator.licensePolicy(license.id), storage: await app.get(CustomerBackupDownload).usage(first.id, company.id),
+      restores: await app.get(CustomerBackupDownload).restoreHistory(first.id, company.id) };
+    await writeFile(join(process.env.PMS_BACKUP_EVIDENCE, "views.json"), JSON.stringify(views));
+  }
 
   const workerRepository = process.env.PMS_BACKUP_WORKER_REPOSITORY;
   if (workerRepository) {

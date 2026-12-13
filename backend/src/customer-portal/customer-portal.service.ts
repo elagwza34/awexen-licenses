@@ -62,17 +62,18 @@ export class CustomerPortalService {
     });
   }
 
-  async listCloudBackups(customerId: number, companyId: string, page = 0) {
+  async listCloudBackups(customerId: number, companyId: string, page = 0, type?: string) {
+    if (type !== undefined && type !== 'manual' && type !== 'automatic') throw new BadRequestException('Invalid backup type.');
     if (!Number.isInteger(page) || page < 0 || page > 1_000_000) throw new BadRequestException('Invalid page.');
     const company = await this.prisma.pmsBackupCompany.findFirst({
       where: { id: companyId, customerId },
       select: {
         backups: {
-          where: { verifiedAt: { not: null }, deletedAt: null, expiresAt: { gt: new Date() } },
+          where: { backupType: type, verifiedAt: { not: null }, deletedAt: null, expiresAt: { gt: new Date() } },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           skip: page * 25,
           take: 25,
-          select: { id: true, sizeBytes: true, applicationVersion: true, createdAt: true, verifiedAt: true, expiresAt: true },
+          select: { id: true, sizeBytes: true, sourceLicenseId: true, backupType: true, applicationVersion: true, createdAt: true, verifiedAt: true, expiresAt: true },
         },
       },
     });

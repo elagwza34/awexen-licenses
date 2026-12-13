@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/utils';
 
 interface BackupOverview {
+  customers: number;
   available: number;
   pending: number;
   expired: number;
@@ -16,6 +17,7 @@ interface BackupOverview {
 }
 
 interface BackupCompany {
+  reservedBytes: string;
   id: string;
   name: string;
   customer: { name: string };
@@ -81,6 +83,45 @@ function PolicyEditor({ company, onSave }: { company: BackupCompany; onSave: () 
   </form>;
 }
 
+type Archive = { id: string; company: { name: string; customer: { name: string } }; sourceLicenseId: number | null;
+  sizeBytes: string; createdAt: string; backupType: string | null; status: string };
+const states: Record<string, string> = { verified: 'تم التحقق', expired: 'منتهية', pending: 'قيد الرفع', interrupted: 'انقطع الرفع' };
+
+function ArchiveSearch({ actor }: { actor?: number }) {
+  const [filters, setFilters] = useState('');
+  const [page, setPage] = useState(0);
+  const rows = useQuery({ queryKey: ['admin', 'backup-search', actor, filters, page],
+    queryFn: () => api.get<Archive[]>('/admin/backups/archives?page=' + page + filters) });
+  return <section className="space-y-3">
+    <h3 className="font-semibold">سجل النسخ</h3>
+    <form className="flex flex-wrap items-end gap-2" onSubmit={e => {
+      e.preventDefault();
+      const query = new URLSearchParams();
+      new FormData(e.currentTarget).forEach((v, k) => { if (v) query.set(k, String(v)); });
+      setPage(0);
+      setFilters('&' + query.toString());
+    }}>
+      {Object.entries({customer:'العميل',company:'الشركة',license:'رقم الرخصة',from:'من (UTC)',to:'إلى (UTC)'}).map(([name, label]) =>
+        <label key={name} className="grid text-sm">{label}<input className="w-36 rounded border bg-background p-2" name={name}
+          type={['from','to'].includes(name) ? 'date' : 'text'} maxLength={name === 'license' ? 9 : 100} /></label>)}
+      <select className="rounded border bg-background p-2" name="type" aria-label="نوع النسخة"><option value="">كل الأنواع</option>
+        <option value="manual">يدوية</option><option value="automatic">تلقائية</option></select>
+      <select className="rounded border bg-background p-2" name="status" aria-label="حالة النسخة"><option value="">كل الحالات</option>
+        {Object.entries(states).map(([key, value]) => <option value={key} key={key}>{value}</option>)}</select>
+      <Button type="submit">بحث</Button>
+    </form>
+    {rows.isError && <p role="alert">تعذر تحميل السجل</p>}
+    {rows.data?.length === 0 && <p>لا توجد نتائج</p>}
+    <ul className="divide-y">{rows.data?.map(r => <li key={r.id} className="flex flex-wrap justify-between gap-2 py-2">
+      <span>{r.company.customer.name} · {r.company.name} · رخصة {r.sourceLicenseId ?? '—'}</span>
+      <span>{formatDateTime(r.createdAt)}</span><span>{BigInt(r.sizeBytes).toLocaleString('ar')} بايت</span>
+      <span>{r.backupType === 'manual' ? 'يدوية' : r.backupType === 'automatic' ? 'تلقائية' : 'سابقة'} · {states[r.status]}</span>
+    </li>)}</ul>
+    <div className="flex gap-2"><Button variant="outline" disabled={!page} onClick={() => setPage(page-1)}>السابق</Button>
+    <Button variant="outline" disabled={rows.data?.length !== 25} onClick={() => setPage(page+1)}>التالي</Button></div>
+  </section>;
+}
+
 export function AdminBackupsPage() {
   const { can, admin } = useAuth();
   const [companyId, setCompanyId] = useState<string | null>(null);
@@ -98,6 +139,7 @@ export function AdminBackupsPage() {
         {overview.isPending && <p role="status">جارٍ تحميل النسخ الاحتياطية…</p>}
         {overview.isError && <p role="alert">تعذّر تحميل معلومات النسخ الاحتياطية.</p>}
         {data && <>
+          <p>العملاء المستخدمون للتخزين السحابي · {data.customers}</p>
           <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div><dt>النسخ المتاحة</dt><dd>{data.available}</dd></div>
             <div><dt>الرفع غير المكتمل</dt><dd>{data.pending}</dd></div>
@@ -109,6 +151,7 @@ export function AdminBackupsPage() {
             {data.companies.map((company) => (
               <li key={company.id} className="flex flex-wrap justify-between gap-2 py-3">
                 <span>{company.name} · {company.customer.name}</span>
+                <span>{BigInt(company.reservedBytes).toLocaleString("ar")} بايت</span>
                 <span>{company.lastVerifiedAt ? formatDateTime(company.lastVerifiedAt) : 'لا توجد نسخة متحقّق منها'}</span>
                 {can('backups.manage') && <Button variant="outline" size="sm" onClick={() => setCompanyId(company.id)}>
                   تعديل السياسة
@@ -117,6 +160,7 @@ export function AdminBackupsPage() {
             ))}
           </ul>
           {company && can('backups.manage') && <PolicyEditor key={company.id} company={company} onSave={overview.refetch} />}
+          <ArchiveSearch actor={admin?.id} />
           <h3 className="font-semibold">عمليات الاستعادة الأخيرة</h3>
           {data.restores.length === 0 ? <p>لا توجد عمليات استعادة مسجلة.</p> :
             <ul className="divide-y">{data.restores.map((restore) => (

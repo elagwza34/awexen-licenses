@@ -14,7 +14,7 @@ import { Input, Label, Textarea } from "@/components/ui/input";
 import { money } from "@/lib/portal-format";
 import { portalApi } from "@/lib/portal-api";
 import {Tabs,TabsList,TabsTrigger} from '@/components/ui/tabs';
-import { resolveCheckoutSelection } from '@/lib/checkout-selection';
+import { initializeSubscriptionSelection, resolveCheckoutSelection } from '@/lib/checkout-selection';
 import { PLAN_SERVICE_LABELS } from '@/lib/plan-services';
 
 /** One plan catalogue; interval and subscription are explicit customer choices. */
@@ -51,7 +51,14 @@ export function PortalSubscriptionPage() {
   }, [catalogue.data, customer.data, parameters, systemKey]);
   useEffect(() => {
     const source=subscriptions.data?.subscriptions.find(s=>s.id===Number(parameters.get('subscriptionId'))&&s.plan.system.key===systemKey);
-    if(source){setPlanId(source.planId);setInterval(source.billingInterval==='YEARLY'?'YEARLY':'MONTHLY');setSubscriptionId(source.id);}
+    const context = `subscription:${systemKey}:${parameters.toString()}`;
+    const selection = initializeSubscriptionSelection(source, context, initializedSelection.current);
+    if (selection) {
+      setPlanId(selection.planId);
+      setInterval(selection.interval);
+      setSubscriptionId(selection.subscriptionId);
+      initializedSelection.current = context;
+    }
   }, [subscriptions.data,parameters,systemKey]);
   const plans=catalogue.data?.plans.filter(p=>p.system.key===systemKey)??[];
   const eligibleSubscriptions=subscriptions.data?.subscriptions.filter(s=>s.plan.system.key===systemKey&&['ACTIVE','TRIAL','EXPIRED'].includes(s.status))??[];

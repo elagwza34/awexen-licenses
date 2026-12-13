@@ -1,3 +1,4 @@
+import { resolvePolicy } from './license-backup-policy';
 import {
   Body, ConflictException, Controller, ForbiddenException, Header, Injectable, NotFoundException, Param, ParseUUIDPipe,
   Post, Req, ServiceUnavailableException, UseGuards,
@@ -55,6 +56,8 @@ export class BackupRecoveryKeys {
       const binding = await this.authorize(tx, request);
       if (binding.companyId !== companyId || binding.company.customerId !== customerId)
         throw new NotFoundException('Backup not found.');
+      if (!resolvePolicy(binding.planPolicy, binding.licensePolicy).effective.restore)
+        throw new ForbiddenException('Restore is not permitted.');
       const activeAccount = await tx.customer.findFirst({
         where: { id: customerId, authVersion: account.authVersion, status: 'ACTIVE', deletedAt: null },
         select: { id: true },
@@ -63,8 +66,10 @@ export class BackupRecoveryKeys {
       await this.lockCompany(tx, companyId);
       const backup = await tx.pmsCloudBackup.findFirst({
         where: { id: backupId, companyId, deletedAt: null, expiresAt: { gt: new Date() }, verifiedAt: { not: null } },
-        select: { recoveryKeyId: true },
+        select: { recoveryKeyId: true, sourceLicenseId: true },
       });
+      if (backup?.sourceLicenseId && backup.sourceLicenseId !== binding.licenseId)
+        throw new NotFoundException('Backup not found.');
       const key = backup?.recoveryKeyId && await tx.pmsBackupCompanyKey.findFirst({
         where: { id: backup.recoveryKeyId, companyId },
       });

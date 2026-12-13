@@ -1,3 +1,5 @@
+import { resolvePolicy } from './license-backup-policy';
+import { AuditEntity } from '@prisma/client';
 import { companyBackupPolicy } from './company-backup-policy';
 import { ConfigService } from '@nestjs/config';
 import { BackupLifecycle } from './backup-lifecycle';
@@ -70,9 +72,19 @@ export class CustomerBackupDownload {
     const found = await this.database.pmsCloudBackup.findFirst({
       where: { id: backupId, companyId, company: { customerId }, deletedAt: null,
         verifiedAt: { not: null }, expiresAt: { gt: new Date() } },
-      select: { id: true, storageKey: true, sizeBytes: true },
+      select: { id: true, sourceLicenseId: true, storageKey: true, sizeBytes: true },
     });
     if (!found) throw new NotFoundException('Backup not found.');
+    if (found.sourceLicenseId) {
+      const source = await this.database.license.findFirst({
+        where: { id: found.sourceLicenseId, customerId },
+        select: { backupPolicy: true, plan: { select: { backupPolicy: true } } },
+      });
+      if (!source || !resolvePolicy(source.plan.backupPolicy, source.backupPolicy).effective.download)
+        throw new NotFoundException('Backup not found.');
+    }
+    await this.database.auditLog.create({ data: { action: 'pms.backup.download.requested',
+      entity: AuditEntity.CUSTOMER, entityId: String(customerId), metadata: { companyId, backupId } } });
     if (!this.storage) throw new ServiceUnavailableException('Backup storage is unavailable.');
 
     try {

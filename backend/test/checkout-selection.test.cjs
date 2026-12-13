@@ -9,6 +9,14 @@ const plans=[{id:6,key:'PMS_STARTER',system:{key:'PMS'},billingOptions:[{billing
 test('sign-in return location retains plan, interval and subscription query',()=>{
  assert.equal(helper.exports.portalReturnLocation({pathname:'/portal/subscription/PMS',search:'?plan=PMS_PRO&billingInterval=YEARLY',hash:''}),'/portal/subscription/PMS?plan=PMS_PRO&billingInterval=YEARLY');
 });
+test('subscription refresh preserves user edits until the navigation context changes',()=>{
+ const source={id:1,planId:6,billingInterval:'MONTHLY'};
+ const initialize=helper.exports.initializeSubscriptionSelection;
+ assert.deepEqual(initialize(source,'PMS:1',null),{planId:6,interval:'MONTHLY',subscriptionId:1});
+ assert.equal(initialize({...source},'PMS:1','PMS:1'),null);
+ assert.deepEqual(initialize({...source,id:2,billingInterval:'YEARLY'},'PMS:2','PMS:1'),{planId:6,interval:'YEARLY',subscriptionId:2});
+ assert.equal(initialize(undefined,'PMS:3','PMS:2'),null);
+});
 test('registration destination preserves the selected system, plan and yearly interval',()=>{
  assert.equal(checkoutDestination(plans[0],'YEARLY'),'/portal/subscription/PMS?plan=PMS_STARTER&billingInterval=YEARLY');
  assert.equal(checkoutDestination(undefined,'MONTHLY'),'/portal/subscription');
