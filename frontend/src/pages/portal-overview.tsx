@@ -233,7 +233,7 @@ export function PortalOverviewPage() {
                 الدفع مؤكَّد — يمكنك تحميل النسخة الآن.
               </p>
               <Button asChild size="sm">
-                <a href="/api/v1/portal/download">تحميل</a>
+                <Link to="/portal/download">تحميل</Link>
               </Button>
             </div>
           )}

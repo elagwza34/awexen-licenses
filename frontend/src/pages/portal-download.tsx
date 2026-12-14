@@ -32,6 +32,10 @@ export function PortalDownloadPage() {
       const result = await portalApi.installer(planKey);
       const url = new URL(result.release.downloadUrl, window.location.origin);
       if (url.protocol !== 'https:') throw new Error('رابط التنزيل غير متاح حالياً.');
+      // A missing file may have been cached during a previous portal deployment.
+      if (url.origin === window.location.origin && url.pathname.startsWith('/downloads/') && result.release.checksum) {
+        url.searchParams.set('sha', result.release.checksum.slice(0, 16));
+      }
       window.location.assign(url.href);
     } catch (error) { setDownloadError(error instanceof Error ? error.message : 'تعذر بدء التنزيل.'); }
     finally { setDownloading(false); }
