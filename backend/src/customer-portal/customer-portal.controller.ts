@@ -26,6 +26,7 @@ import { ReceiptStorageService } from '../payments/receipt-storage.service';
 import {
   ActivationRequestDto,
   BillingQuoteDto,
+  CreatePortalTicketDto,
   CustomerLoginDto,
   CustomerRegisterDto,
   RegistrationCodeDto,
@@ -289,5 +290,21 @@ export class CustomerPortalController {
       },
       req,
     );
+  }
+
+  @Post('support-tickets')
+  @Public()
+  @UseGuards(CustomerJwtGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({
+    summary: 'Create a support ticket from the customer portal',
+    description: 'Creates an unassigned support ticket owned by the signed-in customer.',
+  })
+  createSupportTicket(
+    @CurrentCustomer() customer: { id: number },
+    @Body() dto: CreatePortalTicketDto,
+    @Req() req: Request,
+  ) {
+    return this.portal.createTicket(customer.id, dto, req);
   }
 }

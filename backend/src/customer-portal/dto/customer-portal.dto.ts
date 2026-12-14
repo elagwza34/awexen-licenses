@@ -11,6 +11,7 @@ import {
   Matches,
   MaxLength,
   Min,
+  MinLength,
 } from 'class-validator';
 
 export class CustomerRegisterDto {
@@ -123,4 +124,29 @@ export class ActivationRequestDto {
   @IsString()
   @MaxLength(120)
   notes?: string;
+}
+
+export class CreatePortalTicketDto {
+  @ApiProperty({ example: 'لا أستطيع تفعيل الترخيص على الجهاز الجديد' })
+  @IsString()
+  @MinLength(3)
+  @MaxLength(300)
+  subject!: string;
+
+  @ApiProperty({ example: 'أحتاج مساعدة في تفعيل الترخيص PROD-7F3A على جهاز العمل الجديد.' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(5000)
+  description!: string;
+
+  @ApiProperty({ enum: ['LICENSE', 'PAYMENT', 'ACTIVATION', 'TECHNICAL', 'GENERAL', 'FEATURE'] })
+  @IsString()
+  type!: 'LICENSE' | 'PAYMENT' | 'ACTIVATION' | 'TECHNICAL' | 'GENERAL' | 'FEATURE';
+
+  @ApiPropertyOptional({ description: 'الترخيص المرتبط بالتذكرة إن وجد' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  licenseId?: number;
 }

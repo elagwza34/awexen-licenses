@@ -9,6 +9,7 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { AuditEntity, TicketMessageType, TicketPriority, TicketStatus } from '@prisma/client';
 // Nest 10 has no `TooManyRequestsException`, and the route-level limiter throws
 // `ThrottlerException` for the same condition. Reusing it keeps one 429 shape
 // for the whole app instead of two subtly different ones.
@@ -18,7 +19,7 @@ import { JwtService, type JwtSignOptions } from '@nestjs/jwt';
 import type { Request } from 'express';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { SecurityService } from '../common/crypto/security.service';
-import { CustomerRegisterDto, CustomerLoginDto } from './dto/customer-portal.dto';
+import { CustomerRegisterDto, CustomerLoginDto, CreatePortalTicketDto } from './dto/customer-portal.dto';
 import { latestEligibleRelease } from '../releases/release-policy';
 import { OwnerNotificationsService } from './owner-notifications.service';
 import { CustomerMailService } from '../common/mail/customer-mail.service';
@@ -528,6 +529,88 @@ export class CustomerPortalService {
     return { name, paymentId: payment.id };
   }
 
+
+  // -------------------------------------------------------- support ticket
+
+  /**
+   * Creates a support ticket on behalf of the signed-in portal customer.
+   * The ticket is unassigned initially; a support agent picks it up from the
+   * admin panel. The first message is the customer's own description.
+   */
+  async createTicket(
+    customerId: number,
+    dto: CreatePortalTicketDto,
+    req: Request,
+  ) {
+    const customer = await this.prisma.customer.findFirst({
+      where: { id: customerId, deletedAt: null },
+    });
+    if (!customer) throw new NotFoundException('Customer not found');
+
+    if (dto.licenseId) {
+      const license = await this.prisma.license.findFirst({
+        where: { id: dto.licenseId, customerId },
+      });
+      if (!license) throw new NotFoundException('License not found for this customer');
+    }
+
+    const priority = (() => {
+      switch (dto.type) {
+        case 'PAYMENT':
+        case 'ACTIVATION': return TicketPriority.HIGH;
+        case 'LICENSE':
+        case 'TECHNICAL': return TicketPriority.MEDIUM;
+        default: return TicketPriority.LOW;
+      }
+    })();
+
+    const ticket = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.supportTicket.create({
+        data: {
+          number: await this.nextSupportTicketNumber(),
+          customerId,
+          licenseId: dto.licenseId ?? null,
+          subject: dto.subject,
+          priority,
+          status: TicketStatus.OPEN,
+          assignedAdminId: null,
+          messages: {
+            create: {
+              body: dto.description,
+              adminId: null,
+              type: TicketMessageType.REPLY,
+            },
+          },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          entity: 'CUSTOMER',
+          entityId: String(customerId),
+          action: 'support.ticket_created',
+          newValue: { number: created.number, subject: created.subject, priority },
+          ip: (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ?? req.ip ?? null,
+          userAgent: req.headers['user-agent'] ?? null,
+        },
+      });
+
+      return created;
+    });
+
+    return {
+      id: ticket.id,
+      number: ticket.number,
+      status: ticket.status,
+      message: 'تم إرسال تذكرة الدعم بنجاح.',
+    };
+  }
+
+  private async nextSupportTicketNumber(): Promise<string> {
+    const year = new Date().getFullYear();
+    const count = await this.prisma.supportTicket.count();
+    return `TKT-${year}-${String(count + 1).padStart(6, '0')}`;
+  }
 
   // ------------------------------------------------------------- internals
 
