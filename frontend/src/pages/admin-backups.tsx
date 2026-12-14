@@ -150,7 +150,7 @@ export function AdminBackupsPage() {
           <ul className="divide-y">
             {data.companies.map((company) => (
               <li key={company.id} className="flex flex-wrap justify-between gap-2 py-3">
-                <span>{company.name} · {company.customer.name}</span>
+                <span>{company.name} · {company.customer.name}<small className="block" dir="ltr">{company.id}</small></span>
                 <span>{BigInt(company.reservedBytes).toLocaleString("ar")} بايت</span>
                 <span>{company.lastVerifiedAt ? formatDateTime(company.lastVerifiedAt) : 'لا توجد نسخة متحقّق منها'}</span>
                 {can('backups.manage') && <Button variant="outline" size="sm" onClick={() => setCompanyId(company.id)}>

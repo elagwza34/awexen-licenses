@@ -1,4 +1,4 @@
-import { LicenseBackupPolicy } from './license-backup-policy';
+import { BackupEnrollment, LicenseBackupPolicy } from './license-backup-policy';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'react-router-dom';
 import { useState } from 'react';
@@ -263,6 +263,9 @@ export function LicenseDetailPage() {
           </div>
         )}
       </header>
+      {can('backups.manage') && can('licenses.update') && <BackupEnrollment key={'enroll-' + id}
+        licenseKey={license.licenseKey} customerId={license.customer.id}
+        customerName={license.customer.company || license.customer.name} canProvision={can('backups.keys.rotate')} />}
       {can('backups.view') && <LicenseBackupPolicy key={id} id={Number(id)} editable={can('backups.manage')} />}
 
       {/* Quick stats */}

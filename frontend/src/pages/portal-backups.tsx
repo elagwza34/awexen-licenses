@@ -119,6 +119,9 @@ function BackupSession() {
                   <p className="text-sm text-muted-foreground">الإصدار {backup.applicationVersion} · تنتهي {date(backup.expiresAt)}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                <Button variant="outline" onClick={() => window.prompt(
+                  'انسخ رقم النسخة ثم افتح النسخ السحابي في PMS على سيرفر الشركة واختر ربط الحساب أو استعادة نسخة. لن تتغير البيانات قبل تأكيد المالك.',
+                  backup.id)}>استعادة في PMS</Button>
                 <Button disabled={Boolean(downloading || deleting)} variant="outline" onClick={() => void download(backup.id)}>
                   {downloading === backup.id ? 'جارٍ التنزيل…' : 'تنزيل النسخة المشفّرة'}
                 </Button>

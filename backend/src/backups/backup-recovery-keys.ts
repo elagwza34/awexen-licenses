@@ -20,6 +20,12 @@ class RestoreResultBody {
   @IsBoolean() succeeded!: boolean;
 }
 
+class OwnerEnrollmentBody {
+  @IsString() @MinLength(10) @MaxLength(64) licenseKey!: string;
+  @IsString() @MinLength(32) @MaxLength(32) serverFingerprint!: string;
+  @IsString() @MinLength(1) @MaxLength(256) password!: string;
+}
+
 class RecoverKeyBody {
   @IsString() @MinLength(1) @MaxLength(256) password!: string;
 }
@@ -32,6 +38,54 @@ export class BackupRecoveryKeys {
     private readonly security: SecurityService,
     private readonly config: ConfigService,
   ) {}
+
+  async enrollOwner(customerId: number, input: OwnerEnrollmentBody) {
+    const account = await this.db.customer.findUnique({ where: { id: customerId }, select: { passwordHash: true } });
+    if (!account?.passwordHash || !await this.security.verifyPassword(input.password, account.passwordHash))
+      throw new ForbiddenException('Owner confirmation required.');
+    return this.db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM licenses WHERE license_key=${input.licenseKey} FOR UPDATE`;
+      const license = await tx.license.findUnique({ where: { licenseKey: input.licenseKey }, include: { customer: true, plan: true } });
+      if (!license || license.customerId !== customerId || license.customer.passwordHash !== account.passwordHash ||
+          license.customer.status !== 'ACTIVE' || license.customer.deletedAt || !['ACTIVE','TRIAL'].includes(license.status) ||
+          license.startsAt > new Date() || (license.expiresAt && license.expiresAt <= new Date()) ||
+          !resolvePolicy(license.plan.backupPolicy, license.backupPolicy).effective.enabled)
+        throw new ForbiddenException('Active owned backup license required.');
+      const fingerprint = this.security.hashFingerprint([input.serverFingerprint]);
+      const existing = await tx.pmsInstallation.findUnique({ where: { licenseId: license.id } });
+      if (existing && existing.serverFingerprint !== fingerprint)
+        throw new ConflictException('Replacement requires approval by the license administrator.');
+      const installationId = existing?.installationId ?? randomUUID();
+      if (!existing) await tx.pmsInstallation.create({ data: { licenseId: license.id, installationId, serverFingerprint: fingerprint } });
+      const binding = await tx.pmsBackupCompanyInstallation.findUnique({ where: { installationId }, include: { company: true } });
+      if (binding) {
+        if (binding.company.customerId !== customerId) throw new ForbiddenException();
+        return { companyId: binding.companyId, installationId };
+      }
+      // Preserve existing archives after an admin-approved replacement. Ambiguous history needs admin review.
+      const prior = await tx.pmsCloudBackup.findMany({ where: { sourceLicenseId: license.id }, distinct: ['companyId'], select: { companyId: true }, take: 2 });
+      if (prior.length > 1) throw new ConflictException('Administrator must choose the company.');
+      let companyId = prior[0]?.companyId;
+      if (companyId) {
+        if (!await tx.pmsBackupCompany.findFirst({ where: { id: companyId, customerId } })) throw new ForbiddenException();
+      } else {
+        const company = await tx.pmsBackupCompany.create({ data: { customerId, name: license.customer.name.slice(0,150) + ' - PMS #' + license.id } });
+        companyId = company.id;
+        const wrapVersion = this.config.get<string>('BACKUP_ACTIVE_WRAPPING_KEY');
+        const master = this.master(wrapVersion);
+        const key = randomBytes(32);
+        const id = randomUUID();
+        try {
+          const wrappedKey = wrapBackupPassword(master, this.context(companyId, id, wrapVersion!), key);
+          await tx.pmsBackupCompanyKey.create({ data: { companyId, id, wrapVersion: wrapVersion!, wrappedKey } });
+        } finally { key.fill(0); master.fill(0); }
+      }
+      await tx.pmsBackupCompanyInstallation.create({ data: { companyId, installationId } });
+      await tx.auditLog.create({ data: { action: 'pms.backup.owner.enroll', entity: AuditEntity.LICENSE,
+        entityId: String(license.id), metadata: { customerId, installationId, companyId } } });
+      return { companyId, installationId };
+    });
+  }
 
   async current(request: Request) {
     return this.db.$transaction(async (tx) => {
@@ -182,6 +236,15 @@ export class BackupRecoveryKeys {
 @Controller()
 export class BackupRecoveryKeysController {
   constructor(private readonly keys: BackupRecoveryKeys) {}
+
+  @Post('portal/backup-enrollment')
+  @Public()
+  @UseGuards(CustomerJwtGuard)
+  @Header('Cache-Control', 'private, no-store')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  enroll(@CurrentCustomer() customer: { id: number }, @Body() body: OwnerEnrollmentBody) {
+    return this.keys.enrollOwner(customer.id, body);
+  }
 
   @Post('backups/keys/current')
   @Public()

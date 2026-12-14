@@ -62,3 +62,61 @@ export function LicenseBackupPolicy({ id, editable }: { id: number; editable: bo
     </details>
   </CardContent></Card>;
 }
+
+export function BackupEnrollment({licenseKey,customerId,customerName,canProvision}:{
+  licenseKey:string; customerId:number; customerName:string; canProvision:boolean;
+}) {
+  const [fingerprint, setFingerprint] = useState('');
+  const [company, setCompany] = useState('');
+  const [install, setInstall] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  async function perform(action: () => Promise<string>) {
+    setBusy(true);
+    try { setMessage(await action()); }
+    catch { setMessage('تعذّر إتمام الخطوة. راجع الصلاحيات وسجل التدقيق قبل إعادة المحاولة.'); }
+    finally { setBusy(false); }
+  }
+  return <Card><CardContent className="pt-5"><details>
+    <summary>ربط خادم النسخ الاحتياطي · {customerName}</summary>
+    <div className="mt-4 space-y-3">
+      <p>تحقّق من هوية المالك وتخصيص قاعدة البيانات لشركة واحدة. هذا المسار لا يستبدل خادمًا مسجلًا.</p>
+      <label className="grid">بصمة خادم PMS
+        <input dir="ltr" className="rounded border bg-background p-2" value={fingerprint} disabled={busy}
+          onChange={e => {setFingerprint(e.target.value.trim()); setInstall('');}} />
+      </label>
+      <Button disabled={busy || !/^[A-Za-z0-9+/]{32}$/.test(fingerprint)} onClick={() => {
+        if (!confirm('تسجيل هذا الخادم لأول مرة على رخصة ' + customerName + '؟')) return;
+        void perform(async () => {
+          const r = await api.post<{installationId:string}>('/pms-installations/register-server',
+            {licenseKey,serverFingerprint:fingerprint,approveReplacement:false,reason:'Initial company backup server enrollment'});
+          setInstall(r.installationId);
+          return 'تم التحقق من تسجيل الخادم';
+        });
+      }}>تسجيل الخادم</Button>
+      {install && <p dir="ltr">{install}</p>}
+      <label className="grid">معرّف شركة النسخ الحالية
+        <input dir="ltr" className="rounded border bg-background p-2" value={company} disabled={busy}
+          onChange={e=>setCompany(e.target.value.trim())}/>
+      </label>
+      {canProvision && <Button variant="outline" disabled={busy || !install || !!company} onClick={()=>{
+        const name=prompt('أنشئ شركة فقط إذا لم يكن لها سجل نسخ سابق. اكتب الاسم المعتمد للشركة.');
+        if (!name?.trim()) return;
+        void perform(async()=>{
+          const r=await api.post<{id:string}>('/admin/backups/companies',{customerId,name:name.trim()});
+          setCompany(r.id);
+          await api.post('/admin/backups/companies/'+r.id+'/keys/rotate',{});
+          return 'تم إنشاء الشركة ومفتاح الاستعادة. أكمل الربط.';
+        });
+      }}>إنشاء شركة ومفتاح جديدين</Button>}
+      <Button disabled={busy || !install || !/^[0-9a-f-]{36}$/i.test(company)} onClick={()=>{
+        if (prompt('الربط دائم. أعد كتابة معرّف الشركة للتأكيد')!==company) return;
+        void perform(async()=>{
+          await api.put('/admin/backups/companies/'+company+'/installations/'+install,{});
+          return 'تم الربط. استخدم معرّف الشركة عند إعداد PMS على الخادم.';
+        });
+      }}>تأكيد الربط</Button>
+      <p role="status">{message}</p>
+    </div>
+  </details></CardContent></Card>;
+}
